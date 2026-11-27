@@ -224,8 +224,13 @@ class ExecutorMovimentos {
   int32_t rumoNominalMiligraus_ = 0;
 
   bool comecou_ = false;              ///< `false` até o primeiro `atualizar()` do movimento.
+  /// `true` se o robô passou `tempoSemAndarMaximoMs` sem andar (a cada ciclo de um movimento reto).
+  bool preso(int64_t posicaoUm, uint32_t dtMs);
+
   uint32_t tempoMs_ = 0;
   int64_t destinoUm_ = 0;             ///< Centro da célula de destino, no eixo do avanço.
+  int64_t posicaoReferenciaUm_ = 0;   ///< Posição em que o robô andou pela última vez (`preso`).
+  uint32_t semAndarMs_ = 0;           ///< Tempo sem andar, em ms.
   int64_t restanteUm_ = 0;
   uint32_t semLeituraMs_ = 0;         ///< Tempo desde a última leitura nova do ToF.
   uint32_t desdeCalculoMs_ = 0;       ///< Tempo desde o último cálculo do `ControleMovimento`.

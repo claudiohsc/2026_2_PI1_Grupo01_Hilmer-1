@@ -96,6 +96,9 @@ constexpr uint8_t RELARGADAS_MAXIMAS = 3;
 // Parâmetros em uso (os testes alteram os campos para cobrir outros cenários)
 // ---------------------------------------------------------------------------------------------
 
+/// Deslocamento, em µm, que conta como "andou" para `tempoSemAndarMaximoMs`.
+constexpr int64_t PROGRESSO_MINIMO_UM = 8000;
+
 /// Parâmetros do `ExecutorMovimentos` e do `CicloNavegacao`.
 struct ConfiguracaoExecucao {
   uint16_t distanciaSensorFrontalAoCentroMm = DISTANCIA_SENSOR_FRONTAL_AO_CENTRO_MM;
@@ -142,6 +145,9 @@ struct ConfiguracaoExecucao {
   /// Se a ré (recuperação de colisão ou antes do giro) não andar no tempo, segue para perceber e girar em vez
   /// de encerrar a corrida com `tempo_esgotado`.
   bool seguirSeReNaoAndar = false;
+  /// Preso: no avanço ou num trecho reto, se a odometria não anda `PROGRESSO_MINIMO_UM` neste tempo, o
+  /// movimento falha com `tempo_esgotado` sem esperar o tempo limite inteiro. 0 desliga.
+  uint32_t tempoSemAndarMaximoMs = 0;
   /// Abertura lateral pelo perfil do avanço: se, durante o avanço, um lado ler pelo menos `aberturaLateralMm`
   /// em `amostrasAberturaLateral` amostras seguidas (uma a cada 2 leituras do ToF), esse lado é livre, mesmo
   /// que a leitura final tenha batido numa quina. 0 desliga (o perfil só é registrado).

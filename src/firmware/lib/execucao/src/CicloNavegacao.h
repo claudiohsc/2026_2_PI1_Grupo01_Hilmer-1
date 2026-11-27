@@ -252,6 +252,8 @@ class CicloNavegacao {
   void decidir(IMotores& motores);
   void iniciarGiro(Movimento giro);
 
+  /// Um movimento que não andou no tempo vira uma colisão `frente_parada`.
+  void recuperarPreso(const EntradaCiclo& entrada, IMotores& motores);
   /// Trata a colisão: cancela o movimento, grava a parede se ela se repete e começa o recuo.
   void iniciarRecuperacao(const EntradaCiclo& entrada, IMotores& motores);
 

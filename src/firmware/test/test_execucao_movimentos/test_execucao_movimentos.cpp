@@ -410,6 +410,30 @@ void test_avanco_que_nao_chega_esgota_o_tempo() {
   TEST_ASSERT_EQUAL_UINT32(200, executor.tempoMs());
 }
 
+void test_avanco_preso_falha_antes_do_tempo_limite() {
+  ConfiguracaoExecucao config;
+  config.tempoSemAndarMaximoMs = 100;
+  ExecutorMovimentos executor(config);
+  MotoresSimulados motores;
+  const DistanciasLaterais livre{LONGE, PAREDE_LADO, PAREDE_LADO};
+  executor.iniciar(Movimento::AvancarCelula);
+  // Andando (10 mm por ciclo), não conta como preso, mesmo passando dos 100 ms.
+  int64_t posicao = 0;
+  for (int i = 0; i < 15; i++) {
+    posicao += 10000;
+    TEST_ASSERT_EQUAL(EstadoExecucao::Executando, executor.atualizar(entrada(&livre, posicao), motores));
+  }
+  EstadoExecucao estado = EstadoExecucao::Executando;
+  int ciclos = 0;
+  while (estado == EstadoExecucao::Executando && ciclos < 50) {
+    estado = executor.atualizar(entrada(&livre, posicao), motores);
+    ciclos++;
+  }
+  TEST_ASSERT_EQUAL(EstadoExecucao::Falha, estado);
+  TEST_ASSERT_EQUAL(FalhaExecucao::TempoEsgotado, executor.falha());
+  TEST_ASSERT_EQUAL_INT(10, ciclos);
+}
+
 void test_cancelar_freia_e_volta_a_ocioso() {
   ExecutorMovimentos executor;
   MotoresSimulados motores;
@@ -838,6 +862,37 @@ void test_ciclo_falha_do_giro() {
   TEST_ASSERT_EQUAL(FalhaExecucao::GiroTempoEsgotado, ciclo.falhaExecucao());
 }
 
+void test_ciclo_giro_preso_recua_em_vez_de_falhar() {
+  ConfiguracaoGiro configGiro;
+  configGiro.tempoMaximoGiroMs = 50;
+  ConfiguracaoExecucao config;
+  config.seguirSeReNaoAndar = true;
+  Mapa mapa(DimensaoMapa::Labirinto4x4);
+  MotoresSimulados motores;
+  CicloNavegacao ciclo(mapa, config, ConfiguracaoControle{}, configGiro);
+  ciclo.reiniciar(Pose{{0, 0}, Direcao::Norte}, motores);
+  const DistanciasLaterais leitura{34, PAREDE_LADO, LONGE};
+  EntradaCiclo e;
+  e.liberado = true;
+  e.leituraNova = &leitura;
+  e.giro = giroValido();
+  e.dtMs = 10;
+  for (int i = 0; i < 4; i++) {
+    ciclo.atualizar(e, motores);
+  }
+  TEST_ASSERT_EQUAL(EstadoCiclo::Girando, ciclo.estado());
+  e.leituraNova = nullptr;
+  for (int i = 0; i < 10 && ciclo.estado() == EstadoCiclo::Girando; i++) {
+    ciclo.atualizar(e, motores);
+  }
+  TEST_ASSERT_EQUAL(EstadoCiclo::Recuperando, ciclo.estado());
+  TEST_ASSERT_EQUAL_UINT32(1, ciclo.colisoes());
+
+  // Preso também na ré (a proteção dispara de novo): desiste dela e percebe de novo.
+  e.colisao = TipoColisao::FrenteParada;
+  TEST_ASSERT_EQUAL(EstadoCiclo::Percebendo, ciclo.atualizar(e, motores));
+}
+
 void test_ciclo_pose_fora_do_mapa_falha() {
   CicloDeTeste t;
   const DistanciasLaterais corredor{LONGE, PAREDE_LADO, PAREDE_LADO};
@@ -957,6 +1012,7 @@ int main(int, char**) {
   RUN_TEST(test_parede_na_frente_longe_do_destino_falha);
   RUN_TEST(test_sem_leitura_do_tof_falha_e_freia);
   RUN_TEST(test_avanco_que_nao_chega_esgota_o_tempo);
+  RUN_TEST(test_avanco_preso_falha_antes_do_tempo_limite);
   RUN_TEST(test_cancelar_freia_e_volta_a_ocioso);
   RUN_TEST(test_giro_90_esquerda_vai_ao_rumo_alvo);
   RUN_TEST(test_giro_90_direita_e_180);
@@ -982,6 +1038,7 @@ int main(int, char**) {
   RUN_TEST(test_ciclo_no_objetivo_para);
   RUN_TEST(test_ciclo_falha_do_movimento_para_tudo);
   RUN_TEST(test_ciclo_falha_do_giro);
+  RUN_TEST(test_ciclo_giro_preso_recua_em_vez_de_falhar);
   RUN_TEST(test_ciclo_pose_fora_do_mapa_falha);
   RUN_TEST(test_ciclo_sem_permissao_no_meio_freia_e_retoma_percebendo);
   RUN_TEST(test_ciclo_rumo_de_referencia_e_o_da_largada);

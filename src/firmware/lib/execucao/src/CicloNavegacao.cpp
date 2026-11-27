@@ -275,6 +275,14 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
     ultimaFrenteMm_ = entrada.leituraNova->frenteMm;
     temFrente_ = true;
   }
+  if (entrada.colisao != TipoColisao::Nenhuma && estado_ == EstadoCiclo::Recuperando && config_.seguirSeReNaoAndar) {
+    // Preso já na ré: insistir não adianta. Percebe de novo daqui e decide.
+    executor_.cancelar(motores);
+    motores.parar();
+    ++recuperacoes_;
+    entrarEmPercepcao();
+    return estado_;
+  }
   if (entrada.colisao != TipoColisao::Nenhuma && emMovimento()) {
     iniciarRecuperacao(entrada, motores);
     return estado_;
@@ -347,6 +355,9 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
         perfil_.reiniciar();
         perfilValido_ = false;
         estado_ = EstadoCiclo::Avancando;
+      } else if (resultado == EstadoExecucao::Falha && config_.seguirSeReNaoAndar) {
+        // Giro que não completou (chassi preso na quina): recua e tenta de novo, como numa colisão.
+        recuperarPreso(entrada, motores);
       } else if (resultado == EstadoExecucao::Falha) {
         falhaExecucao_ = executor_.falha();
         navegacao_.cancelarPasso();
@@ -380,6 +391,9 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
         } else {
           motores.parar();
         }
+      } else if (resultado == EstadoExecucao::Falha && executor_.falha() == FalhaExecucao::TempoEsgotado &&
+                 config_.seguirSeReNaoAndar) {
+        recuperarPreso(entrada, motores);
       } else if (resultado == EstadoExecucao::Falha) {
         falhaExecucao_ = executor_.falha();
         navegacao_.cancelarPasso();
@@ -415,6 +429,12 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
       break;
   }
   return estado_;
+}
+
+void CicloNavegacao::recuperarPreso(const EntradaCiclo& entrada, IMotores& motores) {
+  EntradaCiclo presa = entrada;
+  presa.colisao = TipoColisao::FrenteParada;
+  iniciarRecuperacao(presa, motores);
 }
 
 void CicloNavegacao::iniciarRecuperacao(const EntradaCiclo& entrada, IMotores& motores) {

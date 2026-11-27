@@ -423,6 +423,7 @@ static micromouse::ConfiguracaoExecucao configuracaoExecucaoDoRobo() {
   // A odometria parou ~90 mm antes de onde o robô costuma parar na parede. O teto (135) deixa de fora a parede da
   // célula seguinte (lida a ~214 mm do sensor), para não andar uma célula a mais.
   c.seguirSeReNaoAndar = true;
+  c.tempoSemAndarMaximoMs = 1000;  // preso numa quina: recua depois de 1 s, sem esperar os 6 s do avanço
   c.ajusteChegadaPelaFrenteMaxMm = 135;
   c.ajusteChegadaParedeGarantidaMaxMm = 200;  // última célula antes da borda do labirinto: a parede é certa
   // Abertura lateral pelo perfil do avanço. Medido no labirinto de teste: paredes leem de 105 a 146 mm durante o avanço
@@ -929,7 +930,8 @@ static void tarefaNavegacao(void*) {
     // freio até a navegação liberar (`motoresProtegidos.liberar()`).
     const uint32_t cortesAntes = motoresProtegidos.cortes();
     motoresProtegidos.atualizarProtecao(medidasDaProtecao(leituraTof), PERIODO_NAVEGACAO_MS);
-    if (motoresProtegidos.cortes() != cortesAntes) {
+    const bool protecaoDisparou = motoresProtegidos.cortes() != cortesAntes;
+    if (protecaoDisparou) {
       console.println("{\"status\":\"motor_travado\"}");
     }
 
@@ -1098,6 +1100,10 @@ static void tarefaNavegacao(void*) {
       entrada.colisao = micromouse::TipoColisao::FrenteParada;
       console.println("{\"status\":\"patinagem\",\"acao\":\"recuar_e_tentar_de_novo\"}");
     }
+    // Motor travado (a proteção freou): o ciclo recua em vez de esperar o tempo limite com o freio preso.
+    if (protecaoDisparou && entrada.colisao == micromouse::TipoColisao::Nenhuma) {
+      entrada.colisao = micromouse::TipoColisao::FrenteParada;
+    }
 
     const uint32_t colisoesAntes = cicloNavegacao.colisoes();
     const uint32_t percepcoesAntes = cicloNavegacao.percepcoes();
@@ -1107,6 +1113,10 @@ static void tarefaNavegacao(void*) {
     const micromouse::EstadoCiclo antes = cicloNavegacao.estado();
     const micromouse::EstadoCiclo depois = cicloNavegacao.atualizar(entrada, motoresTracao);
     estadoCicloAtual = static_cast<uint8_t>(depois);
+    // O ciclo já parou os motores: solta o freio para o próximo movimento (a proteção volta a vigiar).
+    if (protecaoDisparou) {
+      motoresProtegidos.liberar();
+    }
     if (cicloNavegacao.percepcoes() != percepcoesAntes) {
       // O que o robô viu e gravou no mapa, em qual célula e direção (depuração do mapa).
       const auto estado = [](micromouse::EstadoParede e) { return e == micromouse::EstadoParede::Parede ? "parede" : (e == micromouse::EstadoParede::Livre ? "livre" : "?"); };

@@ -201,6 +201,20 @@ EstadoExecucao ExecutorMovimentos::terminar(EstadoExecucao estado, FalhaExecucao
   return estado_;
 }
 
+bool ExecutorMovimentos::preso(int64_t posicaoUm, uint32_t dtMs) {
+  if (config_.tempoSemAndarMaximoMs == 0) {
+    return false;
+  }
+  const int64_t andou = posicaoUm - posicaoReferenciaUm_;
+  if (andou >= PROGRESSO_MINIMO_UM || andou <= -PROGRESSO_MINIMO_UM) {
+    posicaoReferenciaUm_ = posicaoUm;
+    semAndarMs_ = 0;
+    return false;
+  }
+  semAndarMs_ += dtMs;
+  return semAndarMs_ >= config_.tempoSemAndarMaximoMs;
+}
+
 EstadoExecucao ExecutorMovimentos::atualizarAvanco(const EntradaExecucao& entrada, IMotores& motores) {
   if (!comecou_) {
     comecou_ = true;
@@ -208,6 +222,8 @@ EstadoExecucao ExecutorMovimentos::atualizarAvanco(const EntradaExecucao& entrad
     ajustesDeChegada_ = 0;
     destinoUm_ = centroMaisProximo(entrada.posicaoAvancoUm) + CELULA_UM;
     controleMovimento_.reiniciar(rumoAlvoMiligraus_);
+    posicaoReferenciaUm_ = entrada.posicaoAvancoUm;
+    semAndarMs_ = 0;
   } else {
     tempoMs_ += entrada.dtMs;
     desdeCalculoMs_ += entrada.dtMs;
@@ -236,7 +252,7 @@ EstadoExecucao ExecutorMovimentos::atualizarAvanco(const EntradaExecucao& entrad
       return terminar(EstadoExecucao::Concluido, FalhaExecucao::Nenhuma, motores);
     }
   }
-  if (tempoMs_ >= config_.tempoMaximoAvancoMs) {
+  if (tempoMs_ >= config_.tempoMaximoAvancoMs || preso(entrada.posicaoAvancoUm, entrada.dtMs)) {
     return terminar(EstadoExecucao::Falha, FalhaExecucao::TempoEsgotado, motores);
   }
 
@@ -348,6 +364,8 @@ EstadoExecucao ExecutorMovimentos::passoDeTrecho(int32_t distanciaUm, int32_t ru
     etapaComecou_ = true;
     inicioTrechoUm_ = entrada.posicaoAvancoUm;
     tempoEtapaMs_ = 0;
+    posicaoReferenciaUm_ = entrada.posicaoAvancoUm;
+    semAndarMs_ = 0;
   } else {
     tempoEtapaMs_ += entrada.dtMs;
   }
@@ -356,7 +374,7 @@ EstadoExecucao ExecutorMovimentos::passoDeTrecho(int32_t distanciaUm, int32_t ru
     motores.parar();
     return EstadoExecucao::Concluido;
   }
-  if (tempoEtapaMs_ >= configRealinhamento_.tempoMaximoTrechoMs) {
+  if (tempoEtapaMs_ >= configRealinhamento_.tempoMaximoTrechoMs || preso(entrada.posicaoAvancoUm, entrada.dtMs)) {
     return EstadoExecucao::Falha;
   }
   // Reto, na potência mínima, mantendo o rumo pelo giroscópio (positivo = a direita recebe mais).
