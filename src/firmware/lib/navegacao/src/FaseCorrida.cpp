@@ -30,6 +30,13 @@ void FaseCorrida::reiniciar() {
   }
 }
 
+void FaseCorrida::novaTentativa() {
+  if (fase_ != Fase::AguardandoCalibracao) {
+    fase_ = Fase::AguardandoLargada;
+    temUltimaEspera_ = false;
+  }
+}
+
 DecisaoColeta FaseCorrida::decidir(int32_t deslocamentoMm, uint32_t agoraMs, bool chegouAoObjetivo) {
   DecisaoColeta decisao;
   if (fase_ == Fase::AguardandoCalibracao || fase_ == Fase::Encerrada) {

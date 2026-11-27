@@ -393,6 +393,17 @@ void test_integracao_a_espera_de_5_minutos_gera_poucas_amostras() {
   TEST_ASSERT_EQUAL_UINT16(60, robo.controlador.ocupacao() + robo.servidor.amostrasArmazenadas());
 }
 
+void test_nova_tentativa_desencerra_mas_nao_pula_a_calibracao() {
+  FaseCorrida fase;
+  fase.novaTentativa();
+  TEST_ASSERT_EQUAL(FaseCorrida::Fase::AguardandoCalibracao, fase.fase());
+  fase.calibracaoConcluida();
+  fase.decidir(100, 1000, true);  // largou e chegou
+  TEST_ASSERT_TRUE(fase.encerrada());
+  fase.novaTentativa();
+  TEST_ASSERT_EQUAL(FaseCorrida::Fase::AguardandoLargada, fase.fase());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_comeca_aguardando_a_calibracao_e_nao_registra_nada);
@@ -418,6 +429,7 @@ int main(int, char**) {
   RUN_TEST(test_reiniciar_nao_desencerra_nem_pula_a_calibracao);
   RUN_TEST(test_encerrada_so_depois_do_objetivo_ou_do_tempo_e_o_reinicio_nao_desfaz);
   RUN_TEST(test_sem_calibracao_a_fase_nao_esta_encerrada);
+  RUN_TEST(test_nova_tentativa_desencerra_mas_nao_pula_a_calibracao);
   RUN_TEST(test_integracao_o_servidor_recebe_primeiro_a_espera_e_depois_a_corrida);
   RUN_TEST(test_integracao_o_json_do_lote_leva_o_estado_aguardando_do_contrato);
   RUN_TEST(test_integracao_sem_rede_na_espera_nada_se_perde_e_o_estado_chega_depois);

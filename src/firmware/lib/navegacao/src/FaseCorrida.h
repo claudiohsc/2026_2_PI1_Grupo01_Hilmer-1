@@ -66,6 +66,10 @@ class FaseCorrida {
   /// calibração.
   void reiniciar();
 
+  /// Nova tentativa sem reiniciar a placa: volta a aguardar a largada mesmo depois de encerrada. Quem
+  /// chama cria outra corrida no servidor. Sem calibração, continua sem calibração.
+  void novaTentativa();
+
  private:
   ConfiguracaoLargada config_;
   Fase fase_ = Fase::AguardandoCalibracao;

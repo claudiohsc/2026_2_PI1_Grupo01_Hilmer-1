@@ -615,6 +615,7 @@ struct EstadoCorridaEnvio {
   uint32_t inicioMs = 0;            ///< `millis()` da criação da corrida (o cronômetro dos 10 min é o da `faseCorrida`, da largada).
   bool encerramentoPedido = false;  ///< A coleta registrou a última amostra (objetivo ou tempo).
   bool concluida = false;           ///< Chegou ao objetivo.
+  bool novaPedida = false;          ///< `X`/`Z`: encerrar esta corrida e criar outra.
 };
 static EstadoCorridaEnvio estadoCorrida;
 static portMUX_TYPE travaCorrida = portMUX_INITIALIZER_UNLOCKED;
@@ -642,7 +643,7 @@ static bool chegouAoInstante(uint32_t agoraMs, uint32_t alvoMs) {
 static void coletarAmostra(const micromouse::Pose& pose, bool chegouAoObjetivo, int32_t deslocamentoMm,
                            int32_t velocidadeMmPorS) {
   const EstadoCorridaEnvio corrida = lerEstadoCorrida();
-  if (!corrida.ativa || corrida.encerramentoPedido) {
+  if (!corrida.ativa || corrida.encerramentoPedido || corrida.novaPedida) {
     return;
   }
   portENTER_CRITICAL(&travaCorrida);
@@ -829,6 +830,11 @@ static void tarefaRede(void*) {
           }
         }
       } else {
+        if (lerEstadoCorrida().novaPedida) {
+          portENTER_CRITICAL(&travaCorrida);
+          estadoCorrida.encerramentoPedido = true;  // a corrida abandonada fecha como não concluída
+          portEXIT_CRITICAL(&travaCorrida);
+        }
         const EstadoCorridaEnvio corrida = lerEstadoCorrida();
         if (corrida.encerramentoPedido && !controladorEnvio.encerramentoSolicitado()) {
           clienteSupabase.definirResultadoCorrida(corrida.concluida);
@@ -857,6 +863,15 @@ static void tarefaRede(void*) {
         if (controladorEnvio.encerrada() && !avisouEncerrada) {
           avisouEncerrada = true;
           console.println("{\"status\":\"corrida_encerrada\"}");
+        }
+        // Nova tentativa pedida: com a anterior fechada (ou atrasada demais), cria outra.
+        if (corrida.novaPedida && (controladorEnvio.encerrada() || controladorEnvio.encerramentoAtrasado(agora))) {
+          portENTER_CRITICAL(&travaCorrida);
+          estadoCorrida = EstadoCorridaEnvio{};
+          portEXIT_CRITICAL(&travaCorrida);
+          corridaCriada = false;
+          avisouEncerrada = false;
+          proximaCriacaoMs = agora;
         }
       }
     }
@@ -958,7 +973,7 @@ static void tarefaNavegacao(void*) {
     // Fora dos giros, a direção da odometria é a confirmada pelo giroscópio no fim de cada giro, e não
     // a da diferença entre as rodas (#184). A cada ciclo, para a diferença também não se acumular nos
     // giros pequenos do realinhamento (#188).
-    if (cicloNavegacao.direcaoDefinida()) {
+    if (!reiniciarNavegacao && cicloNavegacao.direcaoDefinida()) {
       odometria.definirDirecao(cicloNavegacao.direcao());
     }
     bool avisoEncoderEsquerdo = false;
@@ -1020,6 +1035,9 @@ static void tarefaNavegacao(void*) {
       correcaoParedes.reiniciar();
       portEXIT_CRITICAL(&travaOdometria);
       gatilhoLargada.reiniciar();
+      // Como num reset: motores soltos e mapa vazio.
+      motoresProtegidos.liberar();
+      armazenamentoMapa.iniciarCorrida(micromouse::DimensaoMapa::Labirinto4x4);
       cicloNavegacao.reiniciar(poseOdometria, motoresTracao);
     }
 
@@ -1217,48 +1235,55 @@ static void imprimirEstado() {
       static_cast<unsigned long>(console.linhasDoPainelDescartadas()), static_cast<unsigned long>(logsPerdidosNoEnvio));
 }
 
+/// Deixa o robô pronto para outra tentativa, como num reset da placa (`X` e `Z`): odometria na partida,
+/// navegação e mapa zerados, motores soltos e, se a corrida já tinha começado, outra corrida no servidor.
+static void prepararNovaTentativa() {
+  // Os encoders voltam a zero: a odometria volta à célula de partida, virada para o Norte.
+  // No modo estimado, o robô também volta ao centro da célula e a pose volta a ser confiável
+  // (na bancada, 'Z' é usado com o robô posicionado à mão). Na largada em qualquer célula, o robô foi
+  // recolocado numa célula qualquer: a odometria volta ao meio do mapa de exploração, a navegação
+  // recomeça a se localizar e o tamanho do labirinto precisa ser informado de novo.
+  portENTER_CRITICAL(&travaOdometria);
+  const micromouse::Pose recolocado =
+      micromouse::LARGADA_EM_QUALQUER_CELULA
+          ? micromouse::Pose{micromouse::LocalizadorLargada::LARGADA_NA_EXPLORACAO, micromouse::Direcao::Norte}
+          : micromouse::Pose{{0, 0}, micromouse::Direcao::Norte};
+  if (micromouse::ENCODERS_INSTALADOS) {
+    medidorDeslocamento.zerar();
+    odometria.reiniciar(recolocado, 0, 0);
+  } else {
+    deslocamento.reiniciar(odometria, recolocado);
+  }
+  labirintoInformado = !micromouse::LARGADA_EM_QUALQUER_CELULA;
+  detectorObjetivo.resetar();
+  pedidoReinicioNavegacao = true;
+  colisoesPendentes = 0;
+  portEXIT_CRITICAL(&travaOdometria);
+  portENTER_CRITICAL(&travaCorrida);
+  const micromouse::FaseCorrida::Fase fase = faseCorrida.fase();
+  if (estadoCorrida.ativa &&
+      (fase == micromouse::FaseCorrida::Fase::EmCorrida || fase == micromouse::FaseCorrida::Fase::Encerrada)) {
+    estadoCorrida.novaPedida = true;
+  }
+  faseCorrida.novaTentativa();
+  portEXIT_CRITICAL(&travaCorrida);
+  console.println("{\"status\":\"pronto_para_nova_tentativa\"}");
+}
+
 /// Comandos de uma letra, da serial, do telnet e do painel (que manda `iniciar` como `L`, `parar` como
 /// `X` e `zerar` como `Z`, pela tarefa de rede):
 /// - `L`: libera a largada sem o gesto (vale quando o robô estiver pronto, por até
 ///   `LARGADA_PENDENTE_MAXIMA_MS`);
-/// - `X`: para na hora e volta a esperar a largada (parada de emergência);
-/// - `Z`: zera os encoders (ou a estimativa), volta ao centro da célula e a aguardar a largada, para o
-///   robô recolocado na partida à mão;
+/// - `X`: para na hora (parada de emergência) e deixa o robô pronto para outra, como o `Z`;
+/// - `Z`: volta tudo à partida (odometria, mapa, motores) e aguarda a largada, para o robô recolocado
+///   na partida à mão, sem reiniciar a placa;
 /// - `B`: repete o relatório do boot (a linha se perde se o monitor abrir depois);
 /// - `E`: mostra o estado (fase, ciclo, bateria, Wi-Fi e telnet).
 /// Chamada pela tarefa do console, a cada poucas dezenas de ms: o comando age quase na hora, mesmo com
 /// a tarefa de telemetria esperando o próximo segundo.
 static void executarComando(char c) {
   if (c == 'Z' || c == 'z') {
-    // Os encoders voltam a zero: a odometria mantém a pose e passa a contar a partir de zero.
-    // No modo estimado, o robô também volta ao centro da célula e a pose volta a ser confiável
-    // (na bancada, 'Z' é usado com o robô posicionado à mão). Na largada em qualquer célula, o robô foi
-    // recolocado numa célula qualquer: a odometria volta ao meio do mapa de exploração, a navegação
-    // recomeça a se localizar e o tamanho do labirinto precisa ser informado de novo.
-    portENTER_CRITICAL(&travaOdometria);
-    const micromouse::Pose recolocado =
-        micromouse::LARGADA_EM_QUALQUER_CELULA
-            ? micromouse::Pose{micromouse::LocalizadorLargada::LARGADA_NA_EXPLORACAO, micromouse::Direcao::Norte}
-            : odometria.pose();
-    if (micromouse::ENCODERS_INSTALADOS) {
-      medidorDeslocamento.zerar();
-      odometria.reiniciar(recolocado, 0, 0);
-    } else {
-      deslocamento.reiniciar(odometria, recolocado);
-    }
-    labirintoInformado = !micromouse::LARGADA_EM_QUALQUER_CELULA;
-    detectorObjetivo.resetar();
-    pedidoReinicioNavegacao = true;
-    portEXIT_CRITICAL(&travaOdometria);
-    portENTER_CRITICAL(&travaCorrida);
-    faseCorrida.reiniciar();  // recolocado na partida à mão: volta a aguardar a largada
-    const bool corridaEncerrada = faseCorrida.encerrada();
-    portEXIT_CRITICAL(&travaCorrida);
-    console.println("{\"status\":\"encoders_zerados\"}");
-    if (corridaEncerrada) {
-      // A corrida já foi encerrada no servidor: o `Z` zera a odometria, mas não começa outra tentativa.
-      console.println("{\"status\":\"aviso\",\"motivo\":\"corrida_encerrada_reinicie_a_placa_para_nova_tentativa\"}");
-    }
+    prepararNovaTentativa();
   } else if (c == 'B' || c == 'b') {
     imprimirRelatorioBoot();
   } else if (c == 'L' || c == 'l') {
@@ -1270,6 +1295,7 @@ static void executarComando(char c) {
     portENTER_CRITICAL(&travaOdometria);
     pedidoParada = true;
     portEXIT_CRITICAL(&travaOdometria);
+    prepararNovaTentativa();
   } else if (c == 'E' || c == 'e') {
     imprimirEstado();
   } else if (c == 'M' || c == 'm') {
