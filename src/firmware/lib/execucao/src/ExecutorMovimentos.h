@@ -113,6 +113,12 @@ class ExecutorMovimentos {
   /// @return `false` se outro movimento está em andamento, ou se for `Realinhar` (nada muda).
   bool iniciar(Movimento movimento);
 
+  /// Soma `desvioReforcoMiligraus` ao desvio de quina do próximo avanço (tentativa depois de uma batida).
+  void definirDesvioReforcado(bool reforcado) { desvioReforcado_ = reforcado; }
+  /// Trecho reto curto para a frente, para sair de uma quina quando a ré não resolve.
+  bool iniciarEscapeParaFrente(uint16_t distanciaMm);
+  /// `true` se o recuo em andamento (ou o último) anda para trás.
+  bool recuandoParaTras() const { return recuoUm_ < 0; }
   /// Começa o recuo de uma colisão (#192): anda de ré, reto, mantendo o rumo alvo pelo giroscópio, até
   /// `distanciaMm` pela odometria. Termina antes se a parede da frente mostrar que o robô voltou ao
   /// centro da célula: o centro fica a `DISTANCIA_CENTRO_A_PAREDE_MM` dela.
@@ -222,6 +228,7 @@ class ExecutorMovimentos {
   Movimento movimento_ = Movimento::AvancarCelula;
   int32_t rumoAlvoMiligraus_ = 0;
   int32_t rumoNominalMiligraus_ = 0;
+  bool desvioReforcado_ = false;
 
   bool comecou_ = false;              ///< `false` até o primeiro `atualizar()` do movimento.
   /// `true` se o robô passou `tempoSemAndarMaximoMs` sem andar (a cada ciclo de um movimento reto).

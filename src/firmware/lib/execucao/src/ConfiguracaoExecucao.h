@@ -138,6 +138,8 @@ struct ConfiguracaoExecucao {
   uint16_t desvioParedePertoMm = 0;
   uint16_t desvioFolgaOutroLadoMm = 40;
   int32_t desvioRumoMiligraus = 6000;
+  /// Quanto o desvio cresce na tentativa depois de uma batida na mesma célula (e três vezes mais rápido). 0 desliga.
+  int32_t desvioReforcoMiligraus = 0;
   /// Ajuste de chegada pela frente: ao fim do avanço pela odometria, se o ToF frontal mostra uma parede a mais
   /// de `FOLGA` do ponto onde o avanço para pela parede (`distanciaParadaFrontalMm`) (a odometria superestimou o caminho), o robô anda a diferença, até
   /// este máximo em mm. 0 desliga.
@@ -148,6 +150,10 @@ struct ConfiguracaoExecucao {
   /// Preso: no avanço ou num trecho reto, se a odometria não anda `PROGRESSO_MINIMO_UM` neste tempo, o
   /// movimento falha com `tempo_esgotado` sem esperar o tempo limite inteiro. 0 desliga.
   uint32_t tempoSemAndarMaximoMs = 0;
+  /// Saída de quina: quando a ré trava, ou o giro prende de novo, o robô anda este tanto para a frente
+  /// (se o ToF frontal mostra espaço) em vez de insistir para trás. 0 desliga.
+  uint16_t escapeParaFrenteMm = 0;
+  uint16_t frenteMinimaParaEscaparMm = 65;
   /// Abertura lateral pelo perfil do avanço: se, durante o avanço, um lado ler pelo menos `aberturaLateralMm`
   /// em `amostrasAberturaLateral` amostras seguidas (uma a cada 2 leituras do ToF), esse lado é livre, mesmo
   /// que a leitura final tenha batido numa quina. 0 desliga (o perfil só é registrado).

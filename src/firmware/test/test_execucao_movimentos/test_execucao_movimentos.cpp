@@ -893,6 +893,64 @@ void test_ciclo_giro_preso_recua_em_vez_de_falhar() {
   TEST_ASSERT_EQUAL(EstadoCiclo::Percebendo, ciclo.atualizar(e, motores));
 }
 
+void test_ciclo_chegada_so_vale_parado_na_celula() {
+  CicloDeTeste t;
+  const DistanciasLaterais corredor{LONGE, PAREDE_LADO, PAREDE_LADO};
+  t.perceber(corredor);
+  TEST_ASSERT_EQUAL(EstadoCiclo::Avancando, t.ciclo.estado());
+  TEST_ASSERT_FALSE(t.ciclo.paradoNaCelula());  // cruzar a fronteira da célula não é chegar
+  t.ciclo.atualizar(t.entradaBase(&corredor, 0), t.motores);
+  t.ciclo.atualizar(t.entradaBase(&corredor, 178000, Pose{{1, 0}, Direcao::Norte}), t.motores);
+  TEST_ASSERT_TRUE(t.ciclo.paradoNaCelula());
+}
+
+void test_ciclo_re_travada_escapa_para_a_frente() {
+  ConfiguracaoGiro configGiro;
+  configGiro.tempoMaximoGiroMs = 50;
+  ConfiguracaoExecucao config;
+  config.seguirSeReNaoAndar = true;
+  config.escapeParaFrenteMm = 25;
+  Mapa mapa(DimensaoMapa::Labirinto4x4);
+  MotoresSimulados motores;
+  CicloNavegacao ciclo(mapa, config, ConfiguracaoControle{}, configGiro);
+  ciclo.reiniciar(Pose{{0, 0}, Direcao::Norte}, motores);
+  const DistanciasLaterais leitura{80, PAREDE_LADO, LONGE};
+  EntradaCiclo e;
+  e.liberado = true;
+  e.leituraNova = &leitura;
+  e.giro = giroValido();
+  e.dtMs = 10;
+  for (int i = 0; i < 4; i++) {
+    ciclo.atualizar(e, motores);
+  }
+  TEST_ASSERT_EQUAL(EstadoCiclo::Girando, ciclo.estado());
+  e.colisao = TipoColisao::FrenteParada;
+  ciclo.atualizar(e, motores);  // o giro prende: ré
+  TEST_ASSERT_EQUAL(EstadoCiclo::Recuperando, ciclo.estado());
+  TEST_ASSERT_TRUE(ciclo.executor().recuandoParaTras());
+  ciclo.atualizar(e, motores);  // a ré também prende: para a frente
+  TEST_ASSERT_EQUAL(EstadoCiclo::Recuperando, ciclo.estado());
+  TEST_ASSERT_FALSE(ciclo.executor().recuandoParaTras());
+}
+
+void test_ciclo_batida_depois_do_giro_mantem_a_direcao_nova() {
+  CicloDeTeste t;
+  const DistanciasLaterais parede{34, PAREDE_LADO, LONGE};  // frente e esquerda fechadas: vira para Leste
+  t.perceber(parede);
+  TEST_ASSERT_EQUAL(EstadoCiclo::Girando, t.ciclo.estado());
+  EntradaCiclo e = t.entradaBase(nullptr);
+  e.giro = giroValido(-90000);
+  for (int i = 0; i < 20 && t.ciclo.estado() == EstadoCiclo::Girando; i++) {
+    t.ciclo.atualizar(e, t.motores);
+  }
+  TEST_ASSERT_EQUAL(EstadoCiclo::Avancando, t.ciclo.estado());
+  e.colisao = TipoColisao::FrenteParada;
+  t.ciclo.atualizar(e, t.motores);
+  TEST_ASSERT_EQUAL(EstadoCiclo::Recuperando, t.ciclo.estado());
+  TEST_ASSERT_EQUAL(Direcao::Leste, t.ciclo.direcao());
+  TEST_ASSERT_EQUAL(Direcao::Leste, t.ciclo.navegacao().obterPose().direcao);
+}
+
 void test_ciclo_pose_fora_do_mapa_falha() {
   CicloDeTeste t;
   const DistanciasLaterais corredor{LONGE, PAREDE_LADO, PAREDE_LADO};
@@ -1039,6 +1097,9 @@ int main(int, char**) {
   RUN_TEST(test_ciclo_falha_do_movimento_para_tudo);
   RUN_TEST(test_ciclo_falha_do_giro);
   RUN_TEST(test_ciclo_giro_preso_recua_em_vez_de_falhar);
+  RUN_TEST(test_ciclo_chegada_so_vale_parado_na_celula);
+  RUN_TEST(test_ciclo_re_travada_escapa_para_a_frente);
+  RUN_TEST(test_ciclo_batida_depois_do_giro_mantem_a_direcao_nova);
   RUN_TEST(test_ciclo_pose_fora_do_mapa_falha);
   RUN_TEST(test_ciclo_sem_permissao_no_meio_freia_e_retoma_percebendo);
   RUN_TEST(test_ciclo_rumo_de_referencia_e_o_da_largada);

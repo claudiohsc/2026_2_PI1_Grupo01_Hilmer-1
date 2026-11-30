@@ -130,6 +130,14 @@ bool ExecutorMovimentos::iniciarRecuo(uint16_t distanciaMm, bool ignorarCentroPe
   return true;
 }
 
+bool ExecutorMovimentos::iniciarEscapeParaFrente(uint16_t distanciaMm) {
+  if (!iniciarRecuo(distanciaMm, true)) {
+    return false;
+  }
+  recuoUm_ = -recuoUm_;  // mesmo trecho reto do recuo, no outro sentido
+  return true;
+}
+
 bool ExecutorMovimentos::iniciar(Movimento movimento) {
   if (ocupado() || movimento == Movimento::Realinhar || movimento == Movimento::Recuar) {
     return false;
@@ -294,14 +302,16 @@ void ExecutorMovimentos::desviarDeParedeProxima(const DistanciasLaterais& leitur
   }
   const uint16_t perto = config_.desvioParedePertoMm;
   const uint16_t folga = config_.desvioFolgaOutroLadoMm;
+  const bool reforcar = desvioReforcado_ && config_.desvioReforcoMiligraus > 0;
+  const int32_t desvio = config_.desvioRumoMiligraus + (reforcar ? config_.desvioReforcoMiligraus : 0);
   int32_t alvoRelativo = 0;
   if (leitura.direitaMm < perto && leitura.esquerdaMm >= leitura.direitaMm + folga) {
-    alvoRelativo = config_.desvioRumoMiligraus;  // parede da direita perto: vira um pouco à esquerda
+    alvoRelativo = desvio;  // parede da direita perto: vira um pouco à esquerda
   } else if (leitura.esquerdaMm < perto && leitura.direitaMm >= leitura.esquerdaMm + folga) {
-    alvoRelativo = -config_.desvioRumoMiligraus;  // parede da esquerda perto: vira um pouco à direita
+    alvoRelativo = -desvio;  // parede da esquerda perto: vira um pouco à direita
   }
   const int32_t alvo = rumoNominalMiligraus_ + alvoRelativo;
-  constexpr int32_t PASSO_MILIGRAUS = 1500;  // a cada leitura, para o rumo não dar um tranco
+  const int32_t PASSO_MILIGRAUS = reforcar ? 4500 : 1500;  // a cada leitura, para o rumo não dar um tranco
   int32_t novo = rumoAlvoMiligraus_;
   if (novo < alvo) {
     novo = novo + PASSO_MILIGRAUS > alvo ? alvo : novo + PASSO_MILIGRAUS;

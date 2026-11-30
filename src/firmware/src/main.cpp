@@ -423,6 +423,7 @@ static micromouse::ConfiguracaoExecucao configuracaoExecucaoDoRobo() {
   // A odometria parou ~90 mm antes de onde o robô costuma parar na parede. O teto (135) deixa de fora a parede da
   // célula seguinte (lida a ~214 mm do sensor), para não andar uma célula a mais.
   c.seguirSeReNaoAndar = true;
+  c.escapeParaFrenteMm = 25;  // ré que não resolve na quina: um passo curto para a frente
   c.tempoSemAndarMaximoMs = 1000;  // preso numa quina: recua depois de 1 s, sem esperar os 6 s do avanço
   c.ajusteChegadaPelaFrenteMaxMm = 135;
   c.ajusteChegadaParedeGarantidaMaxMm = 200;  // última célula antes da borda do labirinto: a parede é certa
@@ -433,12 +434,22 @@ static micromouse::ConfiguracaoExecucao configuracaoExecucaoDoRobo() {
   c.desvioParedePertoMm = 115;  // perto de uma parede com o outro lado livre, afasta-se: dá folga ao giro
   c.desvioFolgaOutroLadoMm = 40;
   c.desvioRumoMiligraus = 10000;
+  c.desvioReforcoMiligraus = 6000;  // depois de bater, afasta-se 16° em vez de 10°
+  return c;
+}
+
+/// Colisão do robô real: ré de 40 a 70 mm. Com 10 mm ele voltava à mesma quina e batia de novo.
+static micromouse::ConfiguracaoColisao configuracaoColisaoDoRobo() {
+  micromouse::ConfiguracaoColisao c;
+  c.recuoMinimoMm = 40;
+  c.recuoMm = 70;
   return c;
 }
 
 static micromouse::CicloNavegacao cicloNavegacao(armazenamentoMapa.mapa(), configuracaoExecucaoDoRobo(),
                                                  configuracaoControleDoRobo(), micromouse::ConfiguracaoGiro{},
-                                                 configuracaoRealinhamentoDoRobo());
+                                                 configuracaoRealinhamentoDoRobo(),
+                                                 configuracaoColisaoDoRobo());
 
 /// Correção do erro acumulado da odometria pelas paredes (#188): a posição lateral pelas paredes
 /// laterais e, com os encoders instalados, também ao longo do avanço (no modo estimado, quem corrige
@@ -1009,7 +1020,7 @@ static void tarefaNavegacao(void*) {
     // No modo estimado, uma pose sem correção recente não serve para declarar a chegada (#380).
     const bool poseValida = odometria.posicaoValida() && localizado &&
                             (micromouse::ENCODERS_INSTALADOS || deslocamento.poseConfiavel());
-    if (poseValida) {
+    if (poseValida && cicloNavegacao.paradoNaCelula()) {
       // Chegada detectada pela posição na malha: para os motores imediatamente e congela o mapa
       // final (HU-07 / #189). Freia por `motoresTracao`, para o estimador saber que o robô parou.
       alcancou = detectorObjetivo.processarChegada(pose, motoresTracao, &armazenamentoMapa);

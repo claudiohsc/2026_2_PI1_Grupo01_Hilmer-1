@@ -152,6 +152,12 @@ class CicloNavegacao {
     return manobrando ? MovimentoRobo::Manobrando : MovimentoRobo::Parado;
   }
 
+  /// `true` com o robô parado numa célula (percebendo ou no objetivo). A chegada só vale aqui: durante o
+  /// avanço a odometria troca de célula já na fronteira, com o robô ainda na entrada.
+  bool paradoNaCelula() const {
+    return estado_ == EstadoCiclo::Percebendo || estado_ == EstadoCiclo::ObjetivoAlcancado;
+  }
+
   /// `true` enquanto o robô está sendo conduzido: avançando, girando ou realinhando (não parado
   /// para perceber). É quando a detecção de colisão fica ligada.
   bool emMovimento() const {
@@ -252,6 +258,12 @@ class CicloNavegacao {
   void decidir(IMotores& motores);
   void iniciarGiro(Movimento giro);
 
+  /// Cancela o passo planejado e passa à navegação a direção em que o robô está.
+  void abandonarPasso();
+  /// Começa o avanço de uma célula na direção atual.
+  void iniciarAvanco();
+  /// Anda um pouco para a frente para sair da quina, se configurado e houver espaço.
+  bool escaparParaFrente();
   /// Um movimento que não andou no tempo vira uma colisão `frente_parada`.
   void recuperarPreso(const EntradaCiclo& entrada, IMotores& motores);
   /// Trata a colisão: cancela o movimento, grava a parede se ela se repete e começa o recuo.

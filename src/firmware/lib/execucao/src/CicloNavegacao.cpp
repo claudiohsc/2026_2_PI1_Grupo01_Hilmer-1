@@ -264,7 +264,7 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
     // percebe de novo a partir da pose em que parou.
     if (estado_ != EstadoCiclo::AguardandoLargada) {
       executor_.cancelar(motores);
-      navegacao_.cancelarPasso();
+      abandonarPasso();
       conferindoRealinhamento_ = false;
       parar(EstadoCiclo::AguardandoLargada, motores);
     }
@@ -277,10 +277,13 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
   }
   if (entrada.colisao != TipoColisao::Nenhuma && estado_ == EstadoCiclo::Recuperando && config_.seguirSeReNaoAndar) {
     // Preso já na ré: insistir não adianta. Percebe de novo daqui e decide.
+    const bool eraRe = executor_.recuandoParaTras();
     executor_.cancelar(motores);
     motores.parar();
     ++recuperacoes_;
-    entrarEmPercepcao();
+    if (!(eraRe && escaparParaFrente())) {
+      entrarEmPercepcao();
+    }
     return estado_;
   }
   if (entrada.colisao != TipoColisao::Nenhuma && emMovimento()) {
@@ -350,11 +353,7 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
         ++girosFeitos_;
         recuouParaGirar_ = false;
         // O avanço começa no próximo ciclo, depois de a odometria adotar a direção nova.
-        executor_.iniciar(Movimento::AvancarCelula);
-        executor_.definirParedeGarantidaAdiante(destinoTerminaNaBorda());
-        perfil_.reiniciar();
-        perfilValido_ = false;
-        estado_ = EstadoCiclo::Avancando;
+        iniciarAvanco();
       } else if (resultado == EstadoExecucao::Falha && config_.seguirSeReNaoAndar) {
         // Giro que não completou (chassi preso na quina): recua e tenta de novo, como numa colisão.
         recuperarPreso(entrada, motores);
@@ -414,7 +413,9 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
         if (executor_.falha() == FalhaExecucao::TempoEsgotado && config_.seguirSeReNaoAndar) {
           motores.parar();
           ++recuperacoes_;
-          entrarEmPercepcao();
+          if (!(executor_.recuandoParaTras() && escaparParaFrente())) {
+            entrarEmPercepcao();
+          }
         } else {
           falhaExecucao_ = executor_.falha();
           parar(EstadoCiclo::Falha, motores);
@@ -431,6 +432,31 @@ EstadoCiclo CicloNavegacao::atualizar(const EntradaCiclo& entradaOdometria, IMot
   return estado_;
 }
 
+bool CicloNavegacao::escaparParaFrente() {
+  if (config_.escapeParaFrenteMm == 0 || !temFrente_ || ultimaFrenteMm_ < config_.frenteMinimaParaEscaparMm ||
+      !executor_.iniciarEscapeParaFrente(config_.escapeParaFrenteMm)) {
+    return false;
+  }
+  estado_ = EstadoCiclo::Recuperando;
+  return true;
+}
+
+void CicloNavegacao::abandonarPasso() {
+  // A direção da navegação só muda ao confirmar um avanço. Se ele é interrompido depois de um giro, sem
+  // isto as paredes seguintes seriam gravadas viradas (e o robô repetiria o mesmo movimento).
+  navegacao_.definirPose(Pose{navegacao_.obterPosicao(), direcao_});
+}
+
+void CicloNavegacao::iniciarAvanco() {
+  executor_.iniciar(Movimento::AvancarCelula);
+  executor_.definirParedeGarantidaAdiante(destinoTerminaNaBorda());
+  // Depois de uma batida na mesma célula, afasta-se da parede próxima com mais força.
+  executor_.definirDesvioReforcado(colisoesSeguidas_ > 0 && celulasAvancadas_ == celulasNaUltimaColisao_);
+  perfil_.reiniciar();
+  perfilValido_ = false;
+  estado_ = EstadoCiclo::Avancando;
+}
+
 void CicloNavegacao::recuperarPreso(const EntradaCiclo& entrada, IMotores& motores) {
   EntradaCiclo presa = entrada;
   presa.colisao = TipoColisao::FrenteParada;
@@ -443,7 +469,7 @@ void CicloNavegacao::iniciarRecuperacao(const EntradaCiclo& entrada, IMotores& m
   ultimaColisao_ = entrada.colisao;
   executor_.cancelar(motores);
   motores.parar();
-  navegacao_.cancelarPasso();
+  abandonarPasso();
   conferindoRealinhamento_ = false;
   realinhamentosNoPasso_ = 0;
   quantidadeAmostras_ = 0;
@@ -504,6 +530,10 @@ void CicloNavegacao::iniciarRecuperacao(const EntradaCiclo& entrada, IMotores& m
                                        : static_cast<int64_t>(configColisao_.recuoMm);
   recuoMm = recuoMm < configColisao_.recuoMinimoMm ? configColisao_.recuoMinimoMm : recuoMm;
   recuoMm = recuoMm > configColisao_.recuoMm ? configColisao_.recuoMm : recuoMm;
+  // Giro que prendeu de novo no mesmo lugar: a ré já não resolveu, tenta para a frente.
+  if (antes == EstadoCiclo::Girando && colisoesSeguidas_ % 2 == 0 && escaparParaFrente()) {
+    return;
+  }
   if (!executor_.iniciarRecuo(static_cast<uint16_t>(recuoMm))) {
     falhaExecucao_ = FalhaExecucao::Nenhuma;
     estado_ = EstadoCiclo::Falha;
@@ -561,11 +591,7 @@ void CicloNavegacao::decidir(IMotores& motores) {
     realinhamentosNoPasso_ = 0;
     realinharOuGirar(giro);
   } else {
-    executor_.iniciar(Movimento::AvancarCelula);
-    executor_.definirParedeGarantidaAdiante(destinoTerminaNaBorda());
-    perfil_.reiniciar();
-    perfilValido_ = false;
-    estado_ = EstadoCiclo::Avancando;
+    iniciarAvanco();
   }
 }
 
