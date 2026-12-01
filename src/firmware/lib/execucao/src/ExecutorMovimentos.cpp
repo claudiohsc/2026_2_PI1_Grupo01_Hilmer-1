@@ -223,6 +223,48 @@ bool ExecutorMovimentos::preso(int64_t posicaoUm, uint32_t dtMs) {
   return semAndarMs_ >= config_.tempoSemAndarMaximoMs;
 }
 
+bool ExecutorMovimentos::giroPreso(int32_t alvoMiligraus, const EntradaExecucao& entrada) {
+  if (config_.giroSemProgressoMs == 0 || !entrada.giro.valida) {
+    giroJanelaMs_ = 0;
+    return false;
+  }
+  const int32_t angulo = entrada.giro.anguloMiligraus;
+  const int32_t erro = alvoMiligraus > angulo ? alvoMiligraus - angulo : angulo - alvoMiligraus;
+  if (erro < config_.giroErroMinimoMiligraus) {
+    giroJanelaMs_ = 0;  // perto do alvo o giro anda devagar de propósito: não é preso
+    return false;
+  }
+  if (giroJanelaMs_ == 0) {
+    giroAnguloBaseMiligraus_ = angulo;
+    giroTemTof_ = false;
+    giroVariacaoTofMm_ = 0;
+  }
+  giroJanelaMs_ += entrada.dtMs;
+  if (entrada.leituraNova != nullptr) {
+    const DistanciasLaterais& t = *entrada.leituraNova;
+    if (!giroTemTof_) {
+      giroTofBase_ = t;
+      giroTemTof_ = true;
+    } else {
+      const auto dif = [](uint16_t a, uint16_t b) -> uint16_t { return a > b ? a - b : b - a; };
+      const uint16_t v = dif(t.frenteMm, giroTofBase_.frenteMm) > dif(t.esquerdaMm, giroTofBase_.esquerdaMm)
+                             ? dif(t.frenteMm, giroTofBase_.frenteMm)
+                             : dif(t.esquerdaMm, giroTofBase_.esquerdaMm);
+      const uint16_t maior = v > dif(t.direitaMm, giroTofBase_.direitaMm) ? v : dif(t.direitaMm, giroTofBase_.direitaMm);
+      if (maior > giroVariacaoTofMm_) {
+        giroVariacaoTofMm_ = maior;
+      }
+    }
+  }
+  const int32_t moveu = angulo > giroAnguloBaseMiligraus_ ? angulo - giroAnguloBaseMiligraus_ : giroAnguloBaseMiligraus_ - angulo;
+  if (moveu >= config_.giroProgressoMinimoMiligraus ||
+      (giroTemTof_ && giroVariacaoTofMm_ > config_.giroVariacaoTofMm)) {
+    giroJanelaMs_ = 0;  // o robô se mexe: recomeça a observar a partir daqui
+    return false;
+  }
+  return giroJanelaMs_ >= config_.giroSemProgressoMs;
+}
+
 EstadoExecucao ExecutorMovimentos::atualizarAvanco(const EntradaExecucao& entrada, IMotores& motores) {
   if (!comecou_) {
     comecou_ = true;
@@ -357,10 +399,16 @@ EstadoExecucao ExecutorMovimentos::passoDeGiro(int32_t alvoMiligraus, const Entr
       return tempoEtapaMs_ >= configGiro_.tempoMaximoGiroMs ? EstadoExecucao::Falha : EstadoExecucao::Executando;
     }
     etapaComecou_ = true;
+    giroJanelaMs_ = 0;
     const int32_t angulo = entrada.giro.anguloMiligraus;
     controleGiro_.iniciar(alvoMiligraus - angulo, angulo);
   }
   tempoEtapaMs_ += entrada.dtMs;
+  if (giroPreso(alvoMiligraus, entrada)) {
+    giroJanelaMs_ = 0;
+    motores.parar();
+    return EstadoExecucao::Falha;
+  }
   const EstadoGiro estadoGiro = controleGiro_.atualizar(entrada.giro, motores, entrada.dtMs);
   if (estadoGiro == EstadoGiro::Concluido) {
     return EstadoExecucao::Concluido;

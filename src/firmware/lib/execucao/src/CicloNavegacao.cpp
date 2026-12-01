@@ -66,6 +66,10 @@ void CicloNavegacao::reiniciar(const Pose& inicialDada, IMotores& motores) {
   direcaoPasso_ = inicial.direcao;
   direcaoLargada_ = inicial.direcao;
   largou_ = false;
+  // Nova tentativa sem reiniciar a placa: nada da anterior pode sobrar.
+  reiniciosDoMapa_ = 0;
+  recuouParaGirar_ = false;
+  perfilValido_ = false;
   falhaExecucao_ = FalhaExecucao::Nenhuma;
   ultimaConfirmacao_ = ResultadoConfirmacao::Confirmada;
   celulasAvancadas_ = 0;

@@ -547,6 +547,55 @@ void test_giro_preso_esgota_o_tempo() {
   TEST_ASSERT_TRUE(motores.freados());
 }
 
+/// Rodas patinando contra a quina: o ângulo e os ToF não mudam. Falha em ~1 s, não nos 2,5 s do giro.
+void test_giro_com_angulo_e_tof_parados_falha_antes_do_tempo_limite() {
+  ConfiguracaoExecucao config;
+  config.giroSemProgressoMs = 1000;
+  ExecutorMovimentos executor(config);
+  MotoresSimulados motores;
+  const DistanciasLaterais parado{60, 80, 90};
+  executor.iniciar(Movimento::Girar90Esquerda);
+  EstadoExecucao estado = EstadoExecucao::Executando;
+  uint32_t ms = 0;
+  while (estado == EstadoExecucao::Executando && ms < 2500) {
+    estado = executor.atualizar(entrada(&parado, 0, giroValido(500)), motores);  // 0,5° de tremor
+    ms += 10;
+  }
+  TEST_ASSERT_EQUAL(EstadoExecucao::Falha, estado);
+  TEST_ASSERT_EQUAL(FalhaExecucao::GiroTempoEsgotado, executor.falha());
+  TEST_ASSERT_TRUE(motores.freados());
+  TEST_ASSERT_LESS_THAN_UINT32(1500, ms);
+}
+
+/// O ToF muda: o robô se mexe, mesmo que o giroscópio ande pouco. Não é giro preso.
+void test_giro_com_tof_mudando_nao_e_dado_como_preso() {
+  ConfiguracaoExecucao config;
+  config.giroSemProgressoMs = 1000;
+  ExecutorMovimentos executor(config);
+  MotoresSimulados motores;
+  executor.iniciar(Movimento::Girar90Esquerda);
+  EstadoExecucao estado = EstadoExecucao::Executando;
+  uint32_t ms = 0;
+  while (estado == EstadoExecucao::Executando && ms < 1800) {
+    const DistanciasLaterais lido{static_cast<uint16_t>(60 + ms / 10), 80, 90};  // a frente se afasta
+    estado = executor.atualizar(entrada(&lido, 0, giroValido(500)), motores);
+    ms += 10;
+  }
+  TEST_ASSERT_EQUAL(EstadoExecucao::Executando, estado);
+}
+
+/// Com o recurso ligado, um giro normal (o ângulo anda) termina como antes.
+void test_giro_normal_termina_com_o_recurso_ligado() {
+  ConfiguracaoExecucao config;
+  config.giroSemProgressoMs = 1000;
+  ExecutorMovimentos executor(config);
+  MotoresSimulados motores;
+  int32_t angulo = 0;
+  executor.iniciar(Movimento::Girar180);
+  TEST_ASSERT_EQUAL(EstadoExecucao::Concluido, girarAteTerminar(executor, motores, angulo));
+  TEST_ASSERT_INT32_WITHIN(2000, 180000, angulo);
+}
+
 void test_giro_que_perde_o_giroscopio_no_meio_freia() {
   ExecutorMovimentos executor;
   MotoresSimulados motores;
@@ -951,6 +1000,29 @@ void test_ciclo_batida_depois_do_giro_mantem_a_direcao_nova() {
   TEST_ASSERT_EQUAL(Direcao::Leste, t.ciclo.navegacao().obterPose().direcao);
 }
 
+void test_ciclo_reiniciar_devolve_as_tentativas_do_mapa() {
+  ConfiguracaoExecucao config;
+  config.reiniciosDoMapaNoSemCaminho = 1;
+  Mapa mapa(DimensaoMapa::Labirinto4x4);
+  MotoresSimulados motores;
+  CicloNavegacao ciclo(mapa, config);
+  const DistanciasLaterais fechado{34, PAREDE_LADO, PAREDE_LADO};
+  for (int tentativa = 0; tentativa < 2; tentativa++) {
+    mapa = Mapa(DimensaoMapa::Labirinto4x4);
+    ciclo.reiniciar(Pose{{0, 0}, Direcao::Norte}, motores);
+    TEST_ASSERT_EQUAL_UINT8(0, ciclo.reiniciosDoMapa());
+    EntradaCiclo e;
+    e.liberado = true;
+    e.leituraNova = &fechado;
+    e.giro = giroValido();
+    e.dtMs = 10;
+    for (int i = 0; i < 4; i++) {
+      ciclo.atualizar(e, motores);
+    }
+    TEST_ASSERT_EQUAL_UINT8(1, ciclo.reiniciosDoMapa());
+  }
+}
+
 void test_ciclo_pose_fora_do_mapa_falha() {
   CicloDeTeste t;
   const DistanciasLaterais corredor{LONGE, PAREDE_LADO, PAREDE_LADO};
@@ -1078,6 +1150,9 @@ int main(int, char**) {
   RUN_TEST(test_definir_rumo_alvo);
   RUN_TEST(test_giro_sem_giroscopio_espera_parado_e_desiste_no_tempo_limite);
   RUN_TEST(test_giro_preso_esgota_o_tempo);
+  RUN_TEST(test_giro_com_angulo_e_tof_parados_falha_antes_do_tempo_limite);
+  RUN_TEST(test_giro_com_tof_mudando_nao_e_dado_como_preso);
+  RUN_TEST(test_giro_normal_termina_com_o_recurso_ligado);
   RUN_TEST(test_giro_que_perde_o_giroscopio_no_meio_freia);
   RUN_TEST(test_cancelar_um_giro);
   RUN_TEST(test_gesto_completo_dispara_depois_da_espera);
@@ -1100,6 +1175,7 @@ int main(int, char**) {
   RUN_TEST(test_ciclo_chegada_so_vale_parado_na_celula);
   RUN_TEST(test_ciclo_re_travada_escapa_para_a_frente);
   RUN_TEST(test_ciclo_batida_depois_do_giro_mantem_a_direcao_nova);
+  RUN_TEST(test_ciclo_reiniciar_devolve_as_tentativas_do_mapa);
   RUN_TEST(test_ciclo_pose_fora_do_mapa_falha);
   RUN_TEST(test_ciclo_sem_permissao_no_meio_freia_e_retoma_percebendo);
   RUN_TEST(test_ciclo_rumo_de_referencia_e_o_da_largada);

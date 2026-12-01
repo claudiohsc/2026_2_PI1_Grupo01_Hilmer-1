@@ -446,6 +446,8 @@ static micromouse::ConfiguracaoColisao configuracaoColisaoDoRobo() {
   return c;
 }
 
+  // Giro com as rodas patinando: o ângulo e os ToF não mudam. Falha em 1 s, não nos 2,5 s do giro.
+  c.giroSemProgressoMs = 1000;
 static micromouse::CicloNavegacao cicloNavegacao(armazenamentoMapa.mapa(), configuracaoExecucaoDoRobo(),
                                                  configuracaoControleDoRobo(), micromouse::ConfiguracaoGiro{},
                                                  configuracaoRealinhamentoDoRobo(),
@@ -475,7 +477,9 @@ static micromouse::DetectorColisao detectorColisao;
 
 /// Rodas patinando (roda no vinco, chassi preso na quina): a odometria anda e o ToF frontal não muda. Trata
 /// como colisão `frente_parada`: o ciclo para, recua em linha reta e tenta de novo.
-static micromouse::DetectorPatinagem detectorPatinagem;
+/// O percurso mínimo é baixo (60 mm em 1,5 s) para pegar também o avanço lento do ajuste de chegada, em que
+/// as rodas patinavam com a frente parada em ~181 mm e a odometria andava só ~90 mm por janela.
+static micromouse::DetectorPatinagem detectorPatinagem(micromouse::ConfiguracaoPatinagem{1500, 60000, 20, 700});
 
 /// Correção da posição da odometria pelas paredes. Desligada no robô real: ela assume ToF laterais a 90° e a
 /// parede da frente a 50 mm do centro, mas os laterais ficam na diagonal. Cada leitura "corrigia" a posição

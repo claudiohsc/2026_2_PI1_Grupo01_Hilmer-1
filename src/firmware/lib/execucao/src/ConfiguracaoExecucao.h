@@ -154,6 +154,14 @@ struct ConfiguracaoExecucao {
   /// (se o ToF frontal mostra espaço) em vez de insistir para trás. 0 desliga.
   uint16_t escapeParaFrenteMm = 0;
   uint16_t frenteMinimaParaEscaparMm = 65;
+  /// Giro preso (rodas patinando contra uma quina): se, neste tempo, o ângulo do giroscópio anda menos que
+  /// `giroProgressoMinimoMiligraus` e nenhum ToF muda mais que `giroVariacaoTofMm`, o giro falha na hora,
+  /// sem esperar o tempo limite do giro. Só vale com o giro ainda longe do alvo (`giroErroMinimoMiligraus`).
+  /// 0 desliga.
+  uint32_t giroSemProgressoMs = 0;
+  int32_t giroProgressoMinimoMiligraus = 8000;
+  int32_t giroErroMinimoMiligraus = 20000;
+  uint16_t giroVariacaoTofMm = 20;
   /// Abertura lateral pelo perfil do avanço: se, durante o avanço, um lado ler pelo menos `aberturaLateralMm`
   /// em `amostrasAberturaLateral` amostras seguidas (uma a cada 2 leituras do ToF), esse lado é livre, mesmo
   /// que a leitura final tenha batido numa quina. 0 desliga (o perfil só é registrado).

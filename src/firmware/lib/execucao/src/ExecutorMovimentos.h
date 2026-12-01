@@ -233,6 +233,14 @@ class ExecutorMovimentos {
   bool comecou_ = false;              ///< `false` até o primeiro `atualizar()` do movimento.
   /// `true` se o robô passou `tempoSemAndarMaximoMs` sem andar (a cada ciclo de um movimento reto).
   bool preso(int64_t posicaoUm, uint32_t dtMs);
+  /// `true` se o giro não anda (ângulo parado e ToF iguais na janela de `giroSemProgressoMs`).
+  bool giroPreso(int32_t alvoMiligraus, const EntradaExecucao& entrada);
+
+  uint32_t giroJanelaMs_ = 0;           ///< Tempo da janela do giro preso, em ms (0 = sem janela).
+  int32_t giroAnguloBaseMiligraus_ = 0;  ///< Ângulo no começo da janela.
+  bool giroTemTof_ = false;              ///< A janela já tem uma leitura de ToF de referência.
+  DistanciasLaterais giroTofBase_ = {0, 0, 0};
+  uint16_t giroVariacaoTofMm_ = 0;       ///< Maior variação do ToF na janela.
 
   uint32_t tempoMs_ = 0;
   int64_t destinoUm_ = 0;             ///< Centro da célula de destino, no eixo do avanço.
