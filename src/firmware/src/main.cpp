@@ -95,24 +95,38 @@
 /// `const`, só para leitura. `iniciarCorrida()` é chamado quando o tamanho do labirinto for escolhido.
 static micromouse::ArmazenamentoMapa armazenamentoMapa;
 
+/// Labirinto espelhado (`MICROMOUSE_ESPELHAR_LADOS=1`): o labirinto cresce para a ESQUERDA do corredor da
+/// largada, com o objetivo no canto oposto (frente e à esquerda). O firmware só conhece labirintos que
+/// crescem para a direita, então o robô inteiro é espelhado na fronteira com o hardware: ToF esquerdo e
+/// direito trocados, giroscópio e acelerômetro lateral com o sinal invertido, e motores e encoders das
+/// duas rodas trocados. Tudo acima dessa fronteira (mapa, navegação, odometria) enxerga o mundo
+/// espelhado, como um labirinto comum. A telemetria sai nesse referencial espelhado.
+#ifndef MICROMOUSE_ESPELHAR_LADOS
+#define MICROMOUSE_ESPELHAR_LADOS 0
+#endif
+static constexpr bool ESPELHAR_LADOS = MICROMOUSE_ESPELHAR_LADOS != 0;
+
 /// Encoders das rodas (roda direita invertida devido à montagem mecânica espelhada). Na Rev 2.0 os
 /// pinos estão reservados, mas os encoders ainda não estão instalados.
-static micromouse::EncoderEsp32 encoderEsq(micromouse::pinos::ENCODER_ESQ_A,
-                                           micromouse::pinos::ENCODER_ESQ_B,
-                                           false);
-static micromouse::EncoderEsp32 encoderDir(micromouse::pinos::ENCODER_DIR_A,
-                                           micromouse::pinos::ENCODER_DIR_B,
-                                           true);
+static micromouse::EncoderEsp32 encoderEsq(
+    ESPELHAR_LADOS ? micromouse::pinos::ENCODER_DIR_A : micromouse::pinos::ENCODER_ESQ_A,
+    ESPELHAR_LADOS ? micromouse::pinos::ENCODER_DIR_B : micromouse::pinos::ENCODER_ESQ_B,
+    ESPELHAR_LADOS);
+static micromouse::EncoderEsp32 encoderDir(
+    ESPELHAR_LADOS ? micromouse::pinos::ENCODER_ESQ_A : micromouse::pinos::ENCODER_DIR_A,
+    ESPELHAR_LADOS ? micromouse::pinos::ENCODER_ESQ_B : micromouse::pinos::ENCODER_DIR_B,
+    !ESPELHAR_LADOS);
 
 /// Motores de tração pelo DRV8833 (IN1/IN2 no motor esquerdo, IN3/IN4 no direito). O direito fica
 /// invertido, como o encoder, pela montagem espelhada; confirme na bancada que
 /// `definirPotencia({300, 300})` faz as duas rodas andarem para a frente.
-static micromouse::MotoresDrv8833 motores(micromouse::pinos::MOTOR_ESQ_IN1,
-                                          micromouse::pinos::MOTOR_ESQ_IN2,
-                                          micromouse::pinos::MOTOR_DIR_IN3,
-                                          micromouse::pinos::MOTOR_DIR_IN4,
-                                          false,
-                                          true);
+static micromouse::MotoresDrv8833 motores(
+    ESPELHAR_LADOS ? micromouse::pinos::MOTOR_DIR_IN3 : micromouse::pinos::MOTOR_ESQ_IN1,
+    ESPELHAR_LADOS ? micromouse::pinos::MOTOR_DIR_IN4 : micromouse::pinos::MOTOR_ESQ_IN2,
+    ESPELHAR_LADOS ? micromouse::pinos::MOTOR_ESQ_IN1 : micromouse::pinos::MOTOR_DIR_IN3,
+    ESPELHAR_LADOS ? micromouse::pinos::MOTOR_ESQ_IN2 : micromouse::pinos::MOTOR_DIR_IN4,
+    ESPELHAR_LADOS,
+    !ESPELHAR_LADOS);
 
 /// Deslocamento sem encoder (#380): estima o avanço pela potência comandada e o corrige pelos ToF.
 /// Quem acionar as rodas (o `CicloNavegacao`, #184) deve usar `motoresTracao`, para o
@@ -258,16 +272,23 @@ static AceleracaoPlano ultimaAceleracao;
 /// e para a proteção dos motores, #341), com a validade e os contadores.
 static micromouse::LeituraGiro lerGiro() {
   portENTER_CRITICAL(&travaGiro);
-  const micromouse::LeituraGiro copia = leituraGiro;
+  micromouse::LeituraGiro copia = leituraGiro;
   portEXIT_CRITICAL(&travaGiro);
+  if (ESPELHAR_LADOS) {  // mundo espelhado: o giro para a esquerda vira giro para a direita
+    copia.taxaDecimosDps = static_cast<int16_t>(-copia.taxaDecimosDps);
+    copia.anguloMiligraus = -copia.anguloMiligraus;
+  }
   return copia;
 }
 
 /// Cópia da última aceleração no plano (#192).
 static AceleracaoPlano lerAceleracao() {
   portENTER_CRITICAL(&travaGiro);
-  const AceleracaoPlano copia = ultimaAceleracao;
+  AceleracaoPlano copia = ultimaAceleracao;
   portEXIT_CRITICAL(&travaGiro);
+  if (ESPELHAR_LADOS) {
+    copia.ayMg = static_cast<int16_t>(-copia.ayMg);
+  }
   return copia;
 }
 
@@ -425,6 +446,8 @@ static micromouse::ConfiguracaoExecucao configuracaoExecucaoDoRobo() {
   c.seguirSeReNaoAndar = true;
   c.escapeParaFrenteMm = 25;  // ré que não resolve na quina: um passo curto para a frente
   c.tempoSemAndarMaximoMs = 1000;  // preso numa quina: recua depois de 1 s, sem esperar os 6 s do avanço
+  // Giro com as rodas patinando: o ângulo e os ToF não mudam. Falha em 1 s, não nos 2,5 s do giro.
+  c.giroSemProgressoMs = 1000;
   c.ajusteChegadaPelaFrenteMaxMm = 135;
   c.ajusteChegadaParedeGarantidaMaxMm = 200;  // última célula antes da borda do labirinto: a parede é certa
   // Abertura lateral pelo perfil do avanço. Medido no labirinto de teste: paredes leem de 105 a 146 mm durante o avanço
@@ -446,8 +469,6 @@ static micromouse::ConfiguracaoColisao configuracaoColisaoDoRobo() {
   return c;
 }
 
-  // Giro com as rodas patinando: o ângulo e os ToF não mudam. Falha em 1 s, não nos 2,5 s do giro.
-  c.giroSemProgressoMs = 1000;
 static micromouse::CicloNavegacao cicloNavegacao(armazenamentoMapa.mapa(), configuracaoExecucaoDoRobo(),
                                                  configuracaoControleDoRobo(), micromouse::ConfiguracaoGiro{},
                                                  configuracaoRealinhamentoDoRobo(),
@@ -947,6 +968,11 @@ static void tarefaNavegacao(void*) {
     if (leituraTof.valida) {
       // Desvio de cada sensor medido na calibração do boot (zero se ela não aconteceu).
       leituraTof.distancias = rotinaCalibracao.corrigirTof(leituraTof.distancias);
+      if (ESPELHAR_LADOS) {  // o desvio é de cada sensor físico: só depois da correção é que os lados trocam
+        const uint16_t esquerdaFisica = leituraTof.distancias.esquerdaMm;
+        leituraTof.distancias.esquerdaMm = leituraTof.distancias.direitaMm;
+        leituraTof.distancias.direitaMm = esquerdaFisica;
+      }
     }
     leituraTof.idadeMs = tof.idadeUltimaLeituraMs();
     // Falha no I²C (#241): cada ToF passa pelo supervisor, e os motores param enquanto algum
