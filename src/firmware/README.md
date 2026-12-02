@@ -944,6 +944,7 @@ Execute os comandos dentro de `src/firmware`:
 | Abrir o monitor serial | `pio device monitor` (`B` repete o relatório do boot; `Z` zera os encoders) |
 | Largada fixa em (0, 0) em vez de qualquer célula | troque `-DMICROMOUSE_LARGADA_EM_QUALQUER_CELULA=1` por `=0` no `platformio.ini` |
 | Labirinto que cresce para a esquerda do corredor da largada, com o objetivo no canto oposto (frente e à esquerda) | ambiente `esp32_devkit_largada_fixa_espelhada_ota` (`-DMICROMOUSE_ESPELHAR_LADOS=1`): o robô é espelhado na fronteira com o hardware (ToF esquerdo/direito, giroscópio, acelerômetro lateral, motores e encoders) e o resto do firmware vê um labirinto comum. A telemetria sai espelhada |
+| O mesmo labirinto espelhado, com a largada em qualquer célula (4x4, 8x4 ou 12x4) | ambiente `esp32_devkit_espelhada_ota`: o modo padrão de largada em qualquer célula, com `-DMICROMOUSE_ESPELHAR_LADOS=1` |
 | Rodar os testes no computador | `pio test -e native` |
 | Rodar um teste específico | `pio test -e native -f test_nucleo` |
 

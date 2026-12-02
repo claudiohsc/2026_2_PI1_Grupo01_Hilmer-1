@@ -673,6 +673,58 @@ static bool chegouAoInstante(uint32_t agoraMs, uint32_t alvoMs) {
   return static_cast<int32_t>(agoraMs - alvoMs) >= 0;
 }
 
+/// Amostras da largada em qualquer célula feitas antes de o banco saber o tamanho do labirinto. Elas ficam
+/// guardadas (posição no referencial da exploração, se o robô ainda não se localizou) e saem convertidas
+/// assim que o tamanho é informado; sem isso, uma corrida em que o robô só se localiza no fim não tinha
+/// telemetria nenhuma. Protegidas por `travaCorrida`.
+struct AmostraPendente {
+  micromouse::Pose pose;
+  bool jaNoLabirinto;  ///< A pose já está no referencial do labirinto (o robô já tinha se localizado).
+  uint32_t tempoMs;
+  int32_t velocidadeMmPorS;
+  micromouse::EstadoCorrida estado;
+  bool objetivo;
+  uint16_t bateriaMv;
+};
+static constexpr uint16_t MAX_PENDENTES = micromouse::LARGADA_EM_QUALQUER_CELULA ? 600 : 1;
+static AmostraPendente pendentes[MAX_PENDENTES];
+static uint16_t quantidadePendentes = 0;
+static volatile bool roboLocalizado = false;  ///< O ciclo já converteu para o labirinto real.
+
+static uint16_t bateriaDaAmostra() {
+  const uint32_t mv = ultimaBateriaMv;
+  return mv < micromouse::BATERIA_MINIMA_MEDIDA_MV ? 0 : static_cast<uint16_t>(mv > UINT16_MAX ? UINT16_MAX : mv);
+}
+
+/// Registra as amostras guardadas, já no labirinto descoberto, e libera o envio das seguintes. As que caem
+/// fora da malha são descartadas (o banco recusaria o lote inteiro). Chamada só pela tarefa de rede.
+static void despacharPendentes() {
+  const micromouse::Mapa& mapaReal = armazenamentoMapa.mapa();
+  uint16_t proxima = 0;
+  for (;;) {
+    portENTER_CRITICAL(&travaCorrida);
+    if (proxima >= quantidadePendentes) {
+      quantidadePendentes = 0;
+      labirintoInformado = true;  // sob a mesma trava da coleta: nenhuma amostra fica para trás
+      portEXIT_CRITICAL(&travaCorrida);
+      return;
+    }
+    const AmostraPendente p = pendentes[proxima++];
+    portEXIT_CRITICAL(&travaCorrida);
+    portENTER_CRITICAL(&travaOdometria);
+    const micromouse::Pose pose = p.jaNoLabirinto ? p.pose : cicloNavegacao.poseNoLabirinto(p.pose);
+    portEXIT_CRITICAL(&travaOdometria);
+    if (!mapaReal.posValida(pose.celula)) {
+      continue;
+    }
+    micromouse::AmostraTelemetria amostra = micromouse::montarAmostra(
+        pose, p.tempoMs, p.velocidadeMmPorS, p.estado,
+        p.objetivo ? micromouse::EventoTelemetria::ObjetivoAlcancado : micromouse::EventoTelemetria::Nenhum);
+    amostra.tensaoBateriaMv = p.bateriaMv;
+    controladorEnvio.registrar(amostra);
+  }
+}
+
 /// Coleta: chamada pela tarefa de telemetria a cada `PERIODO_TELEMETRIA_MS`. Guarda a amostra no
 /// buffer, com o número de sequência dado agora (e que nunca muda num reenvio). A chegada ao objetivo
 /// ou o fim do tempo (10 min) registram a última amostra e pedem o encerramento da corrida.
@@ -701,7 +753,20 @@ static void coletarAmostra(const micromouse::Pose& pose, bool chegouAoObjetivo, 
   // Antes de o robô se localizar e o banco saber o tamanho do labirinto, a posição não existe ou cairia
   // fora da malha da corrida (e o banco recusaria o lote inteiro): a amostra não sai. A fase e o
   // cronômetro seguem (a `decidir` acima), e a numeração começa na primeira amostra que sai.
-  if (!poseNoLabirintoValida || !labirintoInformado) {
+  if (micromouse::LARGADA_EM_QUALQUER_CELULA) {
+    portENTER_CRITICAL(&travaCorrida);
+    const bool guardar = !labirintoInformado;
+    if (guardar && quantidadePendentes < MAX_PENDENTES) {
+      pendentes[quantidadePendentes++] = AmostraPendente{
+          pose,          roboLocalizado,     decisao.tempoDecorridoMs, velocidadeMmPorS,
+          decisao.estado, chegouAoObjetivo, bateriaDaAmostra()};
+    }
+    portEXIT_CRITICAL(&travaCorrida);
+    if (guardar) {
+      return;
+    }
+  }
+  if (!poseNoLabirintoValida) {
     return;
   }
   micromouse::AmostraTelemetria amostra = micromouse::montarAmostra(
@@ -709,10 +774,7 @@ static void coletarAmostra(const micromouse::Pose& pose, bool chegouAoObjetivo, 
       decisao.estado,
       chegouAoObjetivo ? micromouse::EventoTelemetria::ObjetivoAlcancado : micromouse::EventoTelemetria::Nenhum);
   // A bateria vai na telemetria; sem medida (chave geral desligada), 0, que o banco ignora.
-  const uint32_t bateriaMv = ultimaBateriaMv;
-  amostra.tensaoBateriaMv = bateriaMv < micromouse::BATERIA_MINIMA_MEDIDA_MV
-                                ? 0
-                                : static_cast<uint16_t>(bateriaMv > UINT16_MAX ? UINT16_MAX : bateriaMv);
+  amostra.tensaoBateriaMv = bateriaDaAmostra();
   controladorEnvio.registrar(amostra);
 }
 
@@ -853,6 +915,9 @@ static void tarefaRede(void*) {
               clienteSupabase.criarCorrida(micromouse::LABIRINTO_CORRIDA_PADRAO, corridaId);
           if (r.codigoHttp >= 200 && r.codigoHttp < 300) {
             controladorEnvio.iniciarCorrida(corridaId);
+            portENTER_CRITICAL(&travaCorrida);
+            quantidadePendentes = 0;  // nada da corrida anterior entra nesta
+            portEXIT_CRITICAL(&travaCorrida);
             corridaIdAtual = corridaId;
             corridaCriada = true;
             portENTER_CRITICAL(&travaCorrida);
@@ -872,7 +937,10 @@ static void tarefaRede(void*) {
           portEXIT_CRITICAL(&travaCorrida);
         }
         const EstadoCorridaEnvio corrida = lerEstadoCorrida();
-        if (corrida.encerramentoPedido && !controladorEnvio.encerramentoSolicitado()) {
+        // Largada em qualquer célula: a corrida que terminou com o robô localizado só fecha depois de o banco
+        // saber o tamanho e a telemetria guardada entrar na fila (encerrada, o banco recusa as duas coisas).
+        const bool faltaInformar = !labirintoInformado && poseNoLabirintoValida && !corrida.novaPedida;
+        if (corrida.encerramentoPedido && !faltaInformar && !controladorEnvio.encerramentoSolicitado()) {
           clienteSupabase.definirResultadoCorrida(corrida.concluida);
           controladorEnvio.solicitarEncerramento(agora);  // sai só depois de o buffer esvaziar
         }
@@ -883,7 +951,7 @@ static void tarefaRede(void*) {
           const char* nome = micromouse::nomeDoLabirinto(static_cast<micromouse::DimensaoMapa>(dimensaoDescoberta));
           const micromouse::ResultadoEnvio r = clienteSupabase.definirLabirintoCorrida(corridaIdAtual, nome);
           if (r.codigoHttp >= 200 && r.codigoHttp < 300) {
-            labirintoInformado = true;
+            despacharPendentes();
             console.printf("{\"status\":\"labirinto_descoberto\",\"labirinto\":\"%s\"}\n", nome);
           } else if (r.codigoHttp >= 400 && r.codigoHttp < 500) {
             // O banco recusou de vez (corrida encerrada ou com posições fora da malha): repetir não adianta.
@@ -1041,6 +1109,7 @@ static void tarefaNavegacao(void*) {
     const bool localizado = cicloNavegacao.localizado() && cicloNavegacao.poseDentroDoLabirinto(poseOdometria);
     poseNoLabirinto = pose;
     poseNoLabirintoValida = localizado;
+    roboLocalizado = cicloNavegacao.localizado();
     if (micromouse::LARGADA_EM_QUALQUER_CELULA && localizado) {
       // O tamanho do labirinto só é conhecido depois de o robô se localizar.
       const micromouse::Mapa& mapaReal = armazenamentoMapa.mapa();
