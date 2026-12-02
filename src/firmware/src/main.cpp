@@ -30,7 +30,9 @@
 #include <Wire.h>
 
 #include "AcompanhadorGiro.h"
+#include "AgendaEnvioMapa.h"
 #include "ArmazenamentoMapa.h"
+#include "MapaJson.h"
 #include "AutotesteBoot.h"
 #include "Bateria.h"
 #include "BateriaAdc.h"
@@ -686,14 +688,15 @@ struct AmostraPendente {
   bool objetivo;
   uint16_t bateriaMv;
 };
-static constexpr uint16_t MAX_PENDENTES = micromouse::LARGADA_EM_QUALQUER_CELULA ? 600 : 1;
+/// 300 amostras = 5 min a 1 por segundo (a localização leva bem menos). Não dá para guardar os 10 min: a RAM
+/// estática não comporta, junto do buffer do mapa enviado ao banco. Cheio, as amostras novas são descartadas.
+static constexpr uint16_t MAX_PENDENTES = micromouse::LARGADA_EM_QUALQUER_CELULA ? 300 : 1;
 static AmostraPendente pendentes[MAX_PENDENTES];
 static uint16_t quantidadePendentes = 0;
 static volatile bool roboLocalizado = false;  ///< O ciclo já converteu para o labirinto real.
 
 static uint16_t bateriaDaAmostra() {
-  const uint32_t mv = ultimaBateriaMv;
-  return mv < micromouse::BATERIA_MINIMA_MEDIDA_MV ? 0 : static_cast<uint16_t>(mv > UINT16_MAX ? UINT16_MAX : mv);
+  return micromouse::bateriaMvParaTelemetria(ultimaBateriaMv);
 }
 
 /// Registra as amostras guardadas, já no labirinto descoberto, e libera o envio das seguintes. As que caem
@@ -773,7 +776,8 @@ static void coletarAmostra(const micromouse::Pose& pose, bool chegouAoObjetivo, 
       pose, decisao.tempoDecorridoMs, velocidadeMmPorS,
       decisao.estado,
       chegouAoObjetivo ? micromouse::EventoTelemetria::ObjetivoAlcancado : micromouse::EventoTelemetria::Nenhum);
-  // A bateria vai na telemetria; sem medida (chave geral desligada), 0, que o banco ignora.
+  // A bateria vai na telemetria; sem medida (chave geral desligada) ou leitura impossível para uma LiPo 2S
+  // (ADC saturado), 0, que o banco e o painel tratam como "sem medida".
   amostra.tensaoBateriaMv = bateriaDaAmostra();
   controladorEnvio.registrar(amostra);
 }
@@ -857,6 +861,32 @@ static void enviarLogsParaOPainel() {
 ///
 /// Prioridade 1, a menor, com pilha maior por causa do TLS. As chamadas HTTPS bloqueiam esta tarefa
 /// por até `TEMPO_LIMITE_REDE_MS`, nunca a navegação: a coleta só deixa a amostra no buffer.
+/// Quando mandar o mapa ao banco: durante a corrida, para o painel desenhar as paredes ao vivo, e uma
+/// última vez no fim, para o histórico. Só a tarefa de rede usa.
+static micromouse::AgendaEnvioMapa agendaEnvioMapa;
+
+/// Corpo do envio do mapa. Maior que a pilha da tarefa de rede, por isso fica fora dela.
+static char jsonMapa[micromouse::TAMANHO_MAX_JSON_MAPA + 1];
+
+/// Manda o mapa se for a hora (ver `AgendaEnvioMapa`). A navegação escreve no mapa enquanto ele é lido
+/// aqui; uma célula lida no meio de uma escrita sai corrigida no envio seguinte, e o banco substitui as
+/// células já gravadas.
+static void enviarMapaSeForAHora(uint32_t agora, bool encerramentoPedido) {
+  if (!agendaEnvioMapa.deveEnviar(agora, labirintoInformado, encerramentoPedido)) return;
+  const size_t tamanho = micromouse::MapaJson::serializar(armazenamentoMapa.mapa(), jsonMapa, sizeof(jsonMapa));
+  const micromouse::ResultadoEnvio r = clienteSupabase.enviarMapa(corridaIdAtual, jsonMapa, tamanho);
+  const bool ok = r.codigoHttp >= 200 && r.codigoHttp < 300;
+  agendaEnvioMapa.registrarEnvio(agora, ok, encerramentoPedido);
+  if (encerramentoPedido && ok) {
+    console.println("{\"status\":\"mapa_enviado\",\"final\":true}");
+  } else if (!ok && (encerramentoPedido || (r.codigoHttp >= 400 && r.codigoHttp < 500))) {
+    // Durante a corrida, uma falha de rede passa em silêncio (o próximo envio corrige); recusa do banco
+    // (4xx) e falha do envio final vão para o log.
+    console.printf("{\"status\":\"falha_enviar_mapa\",\"codigo\":%d,\"final\":%s}\n", r.codigoHttp,
+                   encerramentoPedido ? "true" : "false");
+  }
+}
+
 static void tarefaRede(void*) {
   // Sem as credenciais do Supabase o robô não envia telemetria, mas o Wi-Fi e a gravação pelo Wi-Fi
   // (OTA) continuam valendo. Sem nem rede configurada, não há o que fazer aqui.
@@ -919,6 +949,7 @@ static void tarefaRede(void*) {
             quantidadePendentes = 0;  // nada da corrida anterior entra nesta
             portEXIT_CRITICAL(&travaCorrida);
             corridaIdAtual = corridaId;
+            agendaEnvioMapa.iniciarCorrida(agora);
             corridaCriada = true;
             portENTER_CRITICAL(&travaCorrida);
             estadoCorrida.ativa = true;
@@ -959,6 +990,7 @@ static void tarefaRede(void*) {
             console.printf("{\"status\":\"falha_definir_labirinto\",\"labirinto\":\"%s\",\"codigo\":%d}\n", nome, r.codigoHttp);
           }
         }
+        enviarMapaSeForAHora(agora, corrida.encerramentoPedido);
         const micromouse::ResultadoCiclo r = controladorEnvio.ciclo(agora);
         if (r == micromouse::ResultadoCiclo::Pausado && !avisouPausa) {
           avisouPausa = true;  // 401/403: a chave ou o token estão errados; não adianta insistir
