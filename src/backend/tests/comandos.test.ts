@@ -181,3 +181,22 @@ test("as duas tabelas estão no Realtime", async () => {
   );
   assert.deepEqual(r.rows.map((x) => x.tablename), ["comandos_robo", "logs_robo"]);
 });
+
+test("o iniciar leva o labirinto escolhido até o robô", async () => {
+  const db = await criarBanco();
+  for (const labirinto of ["4x4", "8x4", "12x4"]) {
+    await como(db, "service_role", () => db.query("SELECT enviar_comando_robo('iniciar', $1)", [labirinto]));
+    const entregue = (await proximo(db)) as Entrega & { labirinto?: string };
+    assert.equal(entregue.labirinto, labirinto);
+  }
+});
+
+test("labirinto desconhecido, ou fora do iniciar, é recusado", async () => {
+  const db = await criarBanco();
+  for (const [comando, labirinto] of [["iniciar", "5x5"], ["parar", "4x4"], ["zerar", "8x4"]]) {
+    const msg = await mensagemDeErro(
+      como(db, "service_role", () => db.query("SELECT enviar_comando_robo($1, $2)", [comando, labirinto])),
+    );
+    assert.match(msg, /comando_invalido/, `${comando} ${labirinto}`);
+  }
+});

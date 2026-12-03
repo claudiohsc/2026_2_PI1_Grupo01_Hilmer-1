@@ -9,7 +9,7 @@
 
 import { tokenValido } from "../_shared/autenticacao.ts";
 import { validarComando, validarLogs } from "./logica.ts";
-import type { Comando, ComandoEntregue, LoteLogs } from "./logica.ts";
+import type { ComandoEntregue, LoteLogs, PedidoComando } from "./logica.ts";
 
 export type CodigoErro = "comando_invalido" | "logs_invalidos" | "logs_grande_demais";
 
@@ -24,7 +24,7 @@ export class ErroDeNegocio extends Error {
 
 /** Acesso ao banco. A implementação real chama as funções SQL com a chave de serviço. */
 export interface Repositorio {
-  enviarComando(comando: Comando): Promise<{ id: number; comando: Comando }>;
+  enviarComando(pedido: PedidoComando): Promise<PedidoComando & { id: number }>;
   proximoComando(): Promise<ComandoEntregue>;
   registrarLogs(lote: LoteLogs): Promise<number>;
 }

@@ -19,9 +19,9 @@ function montar(
 ): { deps: Dependencias; chamadas: Chamadas } {
   const chamadas: Chamadas = { comandos: [], proximos: 0, logs: [] };
   const repositorio: Repositorio = {
-    async enviarComando(comando) {
-      chamadas.comandos.push(comando);
-      return { id: 7, comando };
+    async enviarComando({ comando, labirinto }) {
+      chamadas.comandos.push(labirinto ? `${comando} ${labirinto}` : comando);
+      return { id: 7, comando, ...(labirinto ? { labirinto } : {}) };
     },
     async proximoComando() {
       chamadas.proximos++;
@@ -72,6 +72,20 @@ test("os três comandos do painel são aceitos e outros são recusados", async (
     assert.equal(r.status, 400, JSON.stringify(corpo));
   }
   assert.deepEqual(chamadas.comandos, ["iniciar", "parar", "zerar"]);
+});
+
+test("o iniciar aceita o labirinto escolhido, e só ele", async () => {
+  const { deps, chamadas } = montar();
+  const mandar = (corpo: unknown) => tratarRequisicao(requisicao("comandos", { tokenPainel: TOKEN_PAINEL, corpo }), deps);
+  for (const labirinto of ["4x4", "8x4", "12x4"]) {
+    const r = await mandar({ comando: "iniciar", labirinto });
+    assert.equal(r.status, 202, labirinto);
+    assert.deepEqual(r.corpo, { id: 7, comando: "iniciar", labirinto });
+  }
+  for (const corpo of [{ comando: "iniciar", labirinto: "5x5" }, { comando: "iniciar", labirinto: 4 }, { comando: "parar", labirinto: "4x4" }]) {
+    assert.equal((await mandar(corpo)).status, 400, JSON.stringify(corpo));
+  }
+  assert.deepEqual(chamadas.comandos, ["iniciar 4x4", "iniciar 8x4", "iniciar 12x4"]);
 });
 
 test("o token do painel não vale nas rotas do robô, e o do robô não vale no painel", async () => {

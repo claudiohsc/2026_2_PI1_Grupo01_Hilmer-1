@@ -1,6 +1,6 @@
 // Edge Function `robo`: o canal entre o painel e o robô, sem cabo nem botão de largada.
 //
-//   POST /functions/v1/robo/comandos           { "comando": "iniciar" | "parar" | "zerar" }   (painel, x-painel-token)
+//   POST /functions/v1/robo/comandos           { "comando": "iniciar" | "parar" | "zerar", "labirinto"?: "8x4" }   (painel, x-painel-token)
 //   POST /functions/v1/robo/comandos/proximo   (corpo vazio)                                  (robô, x-device-token)
 //   POST /functions/v1/robo/logs               { "corrida_id": 7 | null, "linhas": ["..."] }  (robô, x-device-token)
 //
@@ -16,7 +16,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { CORPO_INVALIDO, ErroDeNegocio, tratarRequisicao } from "./roteador.ts";
 import type { CodigoErro, Repositorio } from "./roteador.ts";
-import type { Comando, ComandoEntregue, LoteLogs } from "./logica.ts";
+import type { ComandoEntregue, LoteLogs, PedidoComando } from "./logica.ts";
 
 const CODIGOS: CodigoErro[] = ["comando_invalido", "logs_invalidos", "logs_grande_demais"];
 
@@ -36,10 +36,14 @@ function obterCliente() {
 }
 
 const repositorio: Repositorio = {
-  async enviarComando(comando: Comando) {
-    const { data, error } = await obterCliente().rpc("enviar_comando_robo", { p_comando: comando });
+  async enviarComando({ comando, labirinto }: PedidoComando) {
+    // `p_labirinto` só vai quando há um: sem ele, a chamada também serve ao banco sem a migração nova.
+    const { data, error } = await obterCliente().rpc("enviar_comando_robo", {
+      p_comando: comando,
+      ...(labirinto ? { p_labirinto: labirinto } : {}),
+    });
     if (error) throw converterErro(error.message);
-    return data as { id: number; comando: Comando };
+    return data as PedidoComando & { id: number };
   },
   async proximoComando(): Promise<ComandoEntregue> {
     const { data, error } = await obterCliente().rpc("proximo_comando_robo", {});

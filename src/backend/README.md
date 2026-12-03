@@ -91,12 +91,13 @@ O robô não tem botão de largada: a chave geral liga a energia e o operador d�
 
 | Requisição | Quem chama e como | Corpo | Resposta |
 |---|---|---|---|
-| `POST /functions/v1/robo/comandos` | O **painel**, com `x-painel-token` | `{"comando": "iniciar"}` (ou `"parar"`, `"zerar"`) | `202` com `{"id": n, "comando": "..."}` |
+| `POST /functions/v1/robo/comandos` | O **painel**, com `x-painel-token` | `{"comando": "iniciar"}` (ou `"parar"`, `"zerar"`); o `iniciar` aceita `"labirinto": "4x4"`, `"8x4"` ou `"12x4"` | `202` com `{"id": n, "comando": "..."}` |
 | `POST /functions/v1/robo/comandos/proximo` | O **robô**, com `x-device-token` | vazio | `200` com `{"id": n, "comando": "iniciar"}`, ou `{"id": null, "comando": null}` se não há comando |
 | `POST /functions/v1/robo/logs` | O **robô**, com `x-device-token` | `{"corrida_id": 7, "linhas": ["..."]}` (`corrida_id` opcional; de 1 a 50 linhas de até 300 caracteres) | `200` com `{"gravadas": n}` |
 
 Regras:
 - **Duas credenciais, cada uma na sua rota.** O `PAINEL_TOKEN` (a senha do operador) só vale em `/comandos`, e o `DEVICE_TOKEN` do robô só nas outras duas. Sem o segredo definido, ninguém é autorizado.
+- **Labirinto opcional.** Com `labirinto`, a resposta e a busca do robô também trazem o campo (migração `20261202120000`). Em outro comando, ou com outro valor, `400`.
 - **Entrega uma vez só.** `proximo_comando_robo` pega o próximo comando pendente e o marca como entregue na mesma instrução (`FOR UPDATE SKIP LOCKED`): duas buscas ao mesmo tempo não recebem o mesmo comando.
 - **Validade de 30 s.** Um comando que o robô não buscou em 30 s expira e nunca é entregue: um `iniciar` esquecido não larga o robô depois.
 - **`parar` na frente.** Um `parar` cancela os comandos pendentes (um `iniciar` que o robô não buscou não larga depois do `parar`) e é entregue antes dos outros.

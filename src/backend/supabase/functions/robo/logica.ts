@@ -3,6 +3,8 @@
 
 import { ehIdValido, ehObjeto } from "../_shared/validacao.ts";
 import type { Validacao } from "../_shared/validacao.ts";
+import { TIPOS_LABIRINTO } from "../corridas/logica.ts";
+import type { TipoLabirinto } from "../corridas/logica.ts";
 
 /** Comandos que o painel pode mandar ao robô. */
 export const COMANDOS = ["iniciar", "parar", "zerar"] as const;
@@ -11,6 +13,12 @@ export type Comando = (typeof COMANDOS)[number];
 /** Limites dos logs, iguais aos de `registrar_logs_robo` no banco. */
 export const MAXIMO_LINHAS_POR_LOTE = 50;
 export const MAXIMO_CARACTERES_POR_LINHA = 300;
+
+/** O comando do painel; o `iniciar` pode escolher o labirinto. */
+export interface PedidoComando {
+  comando: Comando;
+  labirinto?: TipoLabirinto;
+}
 
 export interface LoteLogs {
   corrida_id: number | null;
@@ -21,10 +29,11 @@ export interface LoteLogs {
 export interface ComandoEntregue {
   id: number | null;
   comando: Comando | null;
+  labirinto?: TipoLabirinto;
 }
 
-/** Corpo de `POST /robo/comandos`: `{ "comando": "iniciar" | "parar" | "zerar" }`. */
-export function validarComando(corpo: unknown): Validacao<Comando> {
+/** Corpo de `POST /robo/comandos`: `{ "comando": "iniciar" | "parar" | "zerar", "labirinto"?: "4x4" | "8x4" | "12x4" }`. */
+export function validarComando(corpo: unknown): Validacao<PedidoComando> {
   if (!ehObjeto(corpo)) {
     return { ok: false, mensagem: "o corpo deve ser um objeto JSON" };
   }
@@ -32,7 +41,17 @@ export function validarComando(corpo: unknown): Validacao<Comando> {
   if (typeof comando !== "string" || !(COMANDOS as readonly string[]).includes(comando)) {
     return { ok: false, mensagem: "o campo 'comando' deve ser 'iniciar', 'parar' ou 'zerar'" };
   }
-  return { ok: true, valor: comando as Comando };
+  const labirinto = corpo.labirinto;
+  if (labirinto === undefined || labirinto === null) {
+    return { ok: true, valor: { comando: comando as Comando } };
+  }
+  if (comando !== "iniciar") {
+    return { ok: false, mensagem: "o campo 'labirinto' só vale com o comando 'iniciar'" };
+  }
+  if (!(TIPOS_LABIRINTO as readonly unknown[]).includes(labirinto)) {
+    return { ok: false, mensagem: `labirinto inválido; use um de: ${TIPOS_LABIRINTO.join(", ")}` };
+  }
+  return { ok: true, valor: { comando, labirinto: labirinto as TipoLabirinto } };
 }
 
 /** Corpo de `POST /robo/logs`: `{ "corrida_id": 7 | null, "linhas": ["...", ...] }`. */
