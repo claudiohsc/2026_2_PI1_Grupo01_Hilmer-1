@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCanalDoRobo } from '../hooks/useCanalDoRobo';
 import {
+  LABIRINTOS,
   VALIDADE_COMANDO_MS,
   enviarComandoAoRobo,
   formatarLog,
   type ComandoRobo,
   type ResultadoComando,
+  type TipoLabirinto,
 } from '../lib/robo';
 import './ControleRobo.css';
 
@@ -36,7 +38,7 @@ function formatarHora(iso: string): string {
 
 interface ControleRoboProps {
   /** Manda o comando ao robô; trocável nos testes. */
-  aoEnviar?: (comando: ComandoRobo, senha: string) => Promise<ResultadoComando>;
+  aoEnviar?: (comando: ComandoRobo, senha: string, labirinto?: TipoLabirinto) => Promise<ResultadoComando>;
 }
 
 /**
@@ -46,9 +48,12 @@ interface ControleRoboProps {
  * Supabase (Edge Function `robo`, com a senha do painel), o robô o busca a cada poucos segundos e
  * devolve os logs dos eventos, que chegam aqui pelo Realtime.
  */
-export function ControleRobo({ aoEnviar = enviarComandoAoRobo }: ControleRoboProps) {
+export function ControleRobo({
+  aoEnviar = (comando, senha, labirinto) => enviarComandoAoRobo(comando, senha, undefined, undefined, labirinto),
+}: ControleRoboProps) {
   const { disponivel, logs, ultimoComando, erro } = useCanalDoRobo();
   const [senha, setSenha] = useState(lerSenhaSalva);
+  const [labirinto, setLabirinto] = useState<TipoLabirinto | ''>('');
   const [enviando, setEnviando] = useState<ComandoRobo | null>(null);
   const [aviso, setAviso] = useState<{ texto: string; erro: boolean } | null>(null);
   const [agora, setAgora] = useState(() => Date.now());
@@ -70,12 +75,14 @@ export function ControleRobo({ aoEnviar = enviarComandoAoRobo }: ControleRoboPro
   const enviar = async (comando: ComandoRobo) => {
     setEnviando(comando);
     setAviso(null);
-    const resultado = await aoEnviar(comando, senha);
+    const escolhido = comando === 'iniciar' && labirinto !== '' ? labirinto : undefined;
+    const resultado = escolhido ? await aoEnviar(comando, senha, escolhido) : await aoEnviar(comando, senha);
     setEnviando(null);
     setAgora(Date.now());
     if (resultado.ok) {
       guardarSenha(senha);
-      setAviso({ texto: `${NOMES[comando]} enviado. O robô busca o comando em poucos segundos.`, erro: false });
+      const nome = escolhido ? `${NOMES[comando]} ${escolhido}` : NOMES[comando];
+      setAviso({ texto: `${nome} enviado. O robô busca o comando em poucos segundos.`, erro: false });
     } else {
       setAviso({ texto: resultado.mensagem, erro: true });
     }
@@ -113,6 +120,22 @@ export function ControleRobo({ aoEnviar = enviarComandoAoRobo }: ControleRoboPro
         <p className="controle__vazio">Configure o Supabase (.env.local) para controlar o robô e ver os logs.</p>
       ) : (
         <>
+          <label className="controle__labirinto">
+            <span>Labirinto da largada</span>
+            <select value={labirinto} onChange={(e) => setLabirinto(e.target.value as TipoLabirinto | '')}>
+              <option value="">Manter o do robô</option>
+              {LABIRINTOS.map((tipo) => (
+                <option key={tipo} value={tipo}>
+                  {tipo}
+                </option>
+              ))}
+            </select>
+          </label>
+          {labirinto !== '' && (
+            <p className="controle__comando">
+              Antes do INICIAR, ponha o robô na célula de partida (canto inferior esquerdo), virado para o Norte.
+            </p>
+          )}
           <div className="controle__botoes">
             <button
               type="button"

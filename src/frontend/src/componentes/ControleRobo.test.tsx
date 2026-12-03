@@ -50,6 +50,18 @@ describe('ControleRobo', () => {
     expect(screen.getByLabelText(/Senha do painel/)).toHaveValue('guardada');
   });
 
+  it('manda o labirinto escolhido só com o INICIAR', async () => {
+    const aoEnviar = vi.fn().mockResolvedValue({ ok: true, id: 3 });
+    render(<ControleRobo aoEnviar={aoEnviar} />);
+    await userEvent.selectOptions(screen.getByLabelText('Labirinto da largada'), '12x4');
+    expect(screen.getByText(/célula de partida/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'INICIAR' }));
+    expect(aoEnviar).toHaveBeenLastCalledWith('iniciar', '', '12x4');
+    expect(await screen.findByText(/Iniciar 12x4 enviado/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'PARAR' }));
+    expect(aoEnviar).toHaveBeenLastCalledWith('parar', '');
+  });
+
   it('PARAR e ZERAR mandam os comandos certos', async () => {
     const aoEnviar = vi.fn().mockResolvedValue({ ok: true, id: 2 });
     render(<ControleRobo aoEnviar={aoEnviar} />);

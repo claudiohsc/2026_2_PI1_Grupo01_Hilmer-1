@@ -9,6 +9,10 @@
 
 export type ComandoRobo = 'iniciar' | 'parar' | 'zerar';
 
+/** Labirintos que o operador pode escolher no `iniciar`. */
+export const LABIRINTOS = ['4x4', '8x4', '12x4'] as const;
+export type TipoLabirinto = (typeof LABIRINTOS)[number];
+
 /** Tabela `logs_robo`. */
 export interface LogRobo {
   id: number;
@@ -22,6 +26,8 @@ export interface LogRobo {
 export interface ComandoRegistrado {
   id: number;
   comando: ComandoRobo;
+  /** Labirinto escolhido no `iniciar`; nulo mantém o do robô. */
+  labirinto?: TipoLabirinto | null;
   criado_em: string;
   /** Preenchido quando o robô buscou o comando (ou quando um `parar` o cancelou). */
   entregue_em: string | null;
@@ -52,12 +58,14 @@ const AMBIENTE_PADRAO: AmbienteRobo = {
  *
  * @param tokenPainel Senha do operador (`PAINEL_TOKEN`); vazia, não é enviada (o painel é aberto se o segredo não existir).
  * @param buscar `fetch`, trocável nos testes.
+ * @param labirinto Só no `iniciar`: o tamanho escolhido; sem ele, o robô mantém o que tem.
  */
 export async function enviarComandoAoRobo(
   comando: ComandoRobo,
   tokenPainel: string,
   ambiente: AmbienteRobo = AMBIENTE_PADRAO,
   buscar: typeof fetch = fetch,
+  labirinto?: TipoLabirinto,
 ): Promise<ResultadoComando> {
   if (!ambiente.url || !ambiente.chaveAnon) {
     return { ok: false, mensagem: 'Supabase não configurado: preencha o .env.local.' };
@@ -74,7 +82,7 @@ export async function enviarComandoAoRobo(
         // A senha é opcional: só vai se o operador digitou uma (a função só a exige com o segredo configurado).
         ...(tokenPainel.trim() !== '' ? { 'x-painel-token': tokenPainel } : {}),
       },
-      body: JSON.stringify({ comando }),
+      body: JSON.stringify({ comando, labirinto }),
     });
   } catch {
     return { ok: false, mensagem: 'Sem conexão com o Supabase. Confira a internet e tente de novo.' };
@@ -89,7 +97,15 @@ export async function enviarComandoAoRobo(
     return { ok: false, mensagem: `O Supabase recusou o comando (código ${resposta.status}).` };
   }
   const corpo: unknown = await resposta.json().catch(() => null);
-  const id = typeof corpo === 'object' && corpo !== null ? (corpo as { id?: unknown }).id : undefined;
+  const gravado = (typeof corpo === 'object' && corpo !== null ? corpo : {}) as { id?: unknown; labirinto?: unknown };
+  // Função antiga: ignora o campo e grava um `iniciar` comum.
+  if (labirinto && gravado.labirinto !== labirinto) {
+    return {
+      ok: false,
+      mensagem: 'A função "robo" publicada não conhece o labirinto e enviou um iniciar sem ele: clique em PARAR e publique a versão nova.',
+    };
+  }
+  const id = gravado.id;
   return { ok: true, id: typeof id === 'number' ? id : 0 };
 }
 
@@ -114,6 +130,11 @@ export interface LogFormatado {
 
 const TEXTOS: Record<string, { texto: string; nivel: NivelLog }> = {
   largada_pedida: { texto: 'Largada pedida', nivel: 'info' },
+  labirinto_escolhido: { texto: 'Labirinto escolhido', nivel: 'info' },
+  labirinto_recusado: { texto: 'Labirinto não trocado', nivel: 'aviso' },
+  chegada: { texto: 'Chegou ao objetivo', nivel: 'info' },
+  lado_da_partida: { texto: 'Lado da partida', nivel: 'info' },
+  labirinto_informado: { texto: 'Labirinto registrado no banco', nivel: 'info' },
   largada_liberada: { texto: 'Largada liberada: o robô começou', nivel: 'info' },
   largada_expirada: { texto: 'A largada expirou: o robô não ficou pronto a tempo', nivel: 'aviso' },
   parada_remota: { texto: 'Parada remota: o robô freou e espera nova largada', nivel: 'aviso' },

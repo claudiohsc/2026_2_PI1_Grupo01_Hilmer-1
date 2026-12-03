@@ -38,6 +38,14 @@ describe('enviarComandoAoRobo', () => {
     expect(cabecalhos.Authorization).toBe('Bearer chave-anon');
   });
 
+  it('manda o labirinto escolhido e acusa a função antiga que o ignora', async () => {
+    const nova = vi.fn().mockResolvedValue(resposta(202, { id: 13, comando: 'iniciar', labirinto: '8x4' }));
+    expect(await enviarComandoAoRobo('iniciar', '', AMBIENTE, nova, '8x4')).toEqual({ ok: true, id: 13 });
+    expect((nova.mock.calls[0][1] as RequestInit).body).toBe('{"comando":"iniciar","labirinto":"8x4"}');
+    const antiga = vi.fn().mockResolvedValue(resposta(202, { id: 14, comando: 'iniciar' }));
+    expect(await enviarComandoAoRobo('iniciar', '', AMBIENTE, antiga, '8x4')).toMatchObject({ ok: false });
+  });
+
   it('não chama a rede sem o Supabase configurado', async () => {
     const buscar = vi.fn();
     expect(await enviarComandoAoRobo('parar', 'senha', { url: undefined, chaveAnon: undefined }, buscar)).toMatchObject({ ok: false });
