@@ -51,7 +51,7 @@ class EnvioHttpSupabase : public IEnvioTelemetria {
   /// `POST /functions/v1/robo/comandos/proximo`: busca o próximo comando que o painel mandou ao robô.
   /// @param[out] comando O comando, ou `Nenhum` se não há (só vale com resposta `2xx`).
   /// @return O código HTTP; `2xx` com corpo ilegível volta com `codigoHttp` 0 (sem resposta útil).
-  ResultadoEnvio buscarComando(ComandoRobo& comando);
+  ResultadoEnvio buscarComando(ComandoRobo& comando, DimensaoMapa* labirinto = nullptr);
 
   /// `POST /functions/v1/robo/logs`: envia linhas de log ao painel. `corridaId` 0 envia sem corrida.
   /// Até `LINHAS_POR_LOTE_DE_LOGS` linhas por chamada.

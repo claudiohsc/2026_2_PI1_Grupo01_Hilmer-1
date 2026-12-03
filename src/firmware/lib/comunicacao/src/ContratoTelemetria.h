@@ -13,7 +13,7 @@
 /// | `POST /functions/v1/corridas/{id}/labirinto` | `{"labirinto":"8x4"}` | só o código HTTP |
 /// | `POST /functions/v1/telemetria` | `{"corrida_id":7,"amostras":[...]}` | `gravadas` e `existentes` |
 /// | `POST /functions/v1/corridas/{id}/encerrar` | `{"status":"concluida"}` | só o código HTTP |
-/// | `POST /functions/v1/robo/comandos/proximo` | vazio | `comando` do painel (`iniciar`, `parar`, `zerar`) ou nulo |
+/// | `POST /functions/v1/robo/comandos/proximo` | vazio | `comando` do painel (`iniciar`, `parar`, `zerar`) ou nulo, e `labirinto` opcional |
 /// | `POST /functions/v1/robo/logs` | `{"corrida_id":7,"linhas":["..."]}` | só o código HTTP |
 
 #include <stddef.h>
@@ -59,10 +59,12 @@ enum class ComandoRobo : uint8_t {
 };
 
 /// Lê a resposta de `POST /robo/comandos/proximo`: `{"id": 7, "comando": "iniciar"}`, ou os dois
-/// nulos quando não há comando.
+/// nulos quando não há comando. O `iniciar` pode trazer `"labirinto": "4x4" | "8x4" | "12x4"`.
 /// @param[out] comando O comando, ou `Nenhum` se a resposta traz `"comando": null`.
-/// @return `false` se o corpo não é um JSON com `comando` nulo ou um dos três textos conhecidos.
-bool lerComandoRobo(const char* corpo, ComandoRobo& comando);
+/// @param[out] labirinto Se não for nulo, o labirinto escolhido, ou `Exploracao` se não veio nenhum.
+/// @return `false` se o corpo não é um JSON com `comando` nulo ou um dos três textos conhecidos, ou se
+/// traz um `labirinto` desconhecido (largar no labirinto errado é pior que ignorar o comando).
+bool lerComandoRobo(const char* corpo, ComandoRobo& comando, DimensaoMapa* labirinto = nullptr);
 
 /// Linhas de log por lote enviado ao painel e o maior tamanho de cada uma, com o `\0`: os mesmos
 /// limites da função `registrar_logs_robo` no banco (50 linhas de 300 caracteres), com folga para o

@@ -122,11 +122,11 @@ ResultadoEnvio EnvioHttpSupabase::enviarMapa(uint32_t corridaId, const char* jso
   return resultado;
 }
 
-ResultadoEnvio EnvioHttpSupabase::buscarComando(ComandoRobo& comando) {
+ResultadoEnvio EnvioHttpSupabase::buscarComando(ComandoRobo& comando, DimensaoMapa* labirinto) {
   ResultadoEnvio resultado;
   String resposta;
   resultado.codigoHttp = postar("robo/comandos/proximo", "", 0, &resposta);
-  if (sucesso(resultado.codigoHttp) && !lerComandoRobo(resposta.c_str(), comando)) {
+  if (sucesso(resultado.codigoHttp) && !lerComandoRobo(resposta.c_str(), comando, labirinto)) {
     resultado.codigoHttp = 0;  // respondeu, mas sem um comando que o robô entenda: ignora
   }
   return resultado;

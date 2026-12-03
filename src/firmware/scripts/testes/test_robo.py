@@ -65,6 +65,22 @@ class TestComandos(unittest.TestCase):
         self.assertEqual(cabecalhos["Authorization"], "Bearer anon")
         self.assertEqual(corpo, {"comando": "iniciar"})
 
+    def test_iniciar_com_o_labirinto_manda_o_campo(self):
+        for labirinto in ("4x4", "8x4", "12x4"):
+            s = Servidor()
+            s.respostas["/robo/comandos"] = (202, {"id": 3, "comando": "iniciar", "labirinto": labirinto})
+            codigo, saida = rodar(["iniciar", labirinto], s)
+            self.assertEqual(codigo, 0)
+            self.assertIn(f"iniciar {labirinto} enviado", saida)
+            self.assertEqual(s.chamadas[0][3], {"comando": "iniciar", "labirinto": labirinto})
+
+    def test_funcao_antiga_que_ignora_o_labirinto_vira_erro(self):
+        s = Servidor()
+        s.respostas["/robo/comandos"] = (202, {"id": 3, "comando": "iniciar"})
+        with self.assertRaises(robo.ErroDoRobo) as erro:
+            rodar(["iniciar", "8x4"], s)
+        self.assertIn("não conhece o labirinto", str(erro.exception))
+
     def test_parar_e_zerar_mandam_o_comando_certo(self):
         for comando in ("parar", "zerar"):
             s = Servidor()

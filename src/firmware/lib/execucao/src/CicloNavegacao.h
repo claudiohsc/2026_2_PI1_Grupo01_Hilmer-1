@@ -205,6 +205,15 @@ class CicloNavegacao {
   /// qualquer célula, o meio do mapa de exploração, na mesma direção.
   Pose poseInicialOdometria() const { return poseInicialOdometria_; }
 
+  /// Troca o modo da largada; vale a partir do próximo `reiniciar()`. Com `false`, o mapa que estiver
+  /// no `Mapa` passado ao construtor é o labirinto da corrida: dê a ele o tamanho certo antes.
+  void definirLargadaEmQualquerCelula(bool ativa) { config_.largadaEmQualquerCelula = ativa; }
+
+  /// Largada fixa no canto inferior direito, (0, colunas - 1): o objetivo passa a (linhas - 1, 0), e o
+  /// labirinto se estende para o Oeste. Vale a partir do próximo `reiniciar()`, que continua recebendo a
+  /// pose de partida.
+  void definirPartidaNaDireita(bool ativa) { partidaNaDireita_ = ativa; }
+
   /// `false` enquanto o robô, largado numa célula desconhecida, ainda não descobriu onde está. Na
   /// largada fixa, sempre `true`.
   bool localizado() const { return !explorando_; }
@@ -289,6 +298,9 @@ class CicloNavegacao {
   uint32_t girosFeitos_ = 0;
   LocalizadorLargada localizador_;
   bool explorando_ = false;           ///< Largada em qualquer célula, ainda sem se localizar.
+  bool partidaNaDireita_ = false;     ///< Largada fixa no canto inferior direito.
+  /// Canto oposto à partida no mapa em uso.
+  PosicaoCelula objetivoDoLabirinto() const;
   HipoteseLargada hipotese_ = {0, 0, 4};
   int16_t deslocamentoLinhas_ = 0;    ///< Odometria → mapa atual: linhas a subtrair.
   int16_t deslocamentoColunas_ = 0;   ///< Odometria → mapa atual: colunas a subtrair.

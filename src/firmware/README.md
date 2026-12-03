@@ -341,7 +341,7 @@ bool poseValida = odometria.posicaoValida() && deslocamento.poseConfiavel();
 | Proteções | Correção acima de 70 mm é descartada; durante um giro, o ToF não corrige |
 | `pose_valida` | Fica `false` depois de 360 mm sem nenhuma correção, até a próxima |
 | Telemetria | Campos `deslocamento` (`"estimado"` ou `"encoder"`) e `sem_correcao_mm`. O comando `Z` reposiciona o robô no centro da célula atual e reinicia o `DetectorObjetivo` |
-| Objetivo | O `DetectorObjetivo` freia por `deslocamento.motores()`, para o estimador saber que o robô parou, e só declara a chegada com `poseConfiavel()` |
+| Objetivo | O `DetectorObjetivo` freia por `deslocamento.motores()`, para o estimador saber que o robô parou; a chegada é declarada no [fim do trecho até a célula objetivo](#escolher-o-labirinto) |
 | Troca para o encoder real | `ENCODERS_INSTALADOS = true` em `ConfiguracaoDeslocamento.h`; nada mais muda |
 
 ### Limites deste modo
@@ -406,13 +406,13 @@ if (detector.processarChegada(pose, motores, &armazenamentoMapa)) {
 
 | Critério de aceite | Solução implementada |
 |---|---|
-| Chegada detectada na malha | `DetectorObjetivo::calcularObjetivo` determina a célula oposta (`linhas - 1, colunas - 1`) para 4x4 (`(3, 3)`), 8x4 (`(3, 7)`), 12x4 (`(3, 11)`) ou dimensões customizadas, comparando com a célula atual estimada pela odometria |
+| Chegada detectada na malha | `DetectorObjetivo::calcularObjetivo` determina a célula oposta (`linhas - 1, colunas - 1`) para 4x4 (`(3, 3)`), 8x4 (`(3, 7)`), 12x4 (`(3, 11)`) ou dimensões customizadas, o `main.cpp` declara a chegada quando o `CicloNavegacao` termina o avanço até essa célula e o encosto final (`EncostoFinal`), e não na fronteira da célula |
 | Motores parados imediatamente | Ao detectar a chegada, aciona `motores.parar()` (freio elétrico instantâneo via DRV8833) e congela o estado de navegação |
 | Congelamento do mapa final | `ArmazenamentoMapa::congelarMapa()` salva a imagem imutável das paredes exploradas para telemetria e persistência (HU-04) |
 | Evento pontual na telemetria | `DetectorObjetivo::consumirEventoChegada()` sinaliza e consome a chegada pontual, fazendo `TelemetriaJson` incluir `"evento": "objetivo_alcancado"` em um único pacote serializado após a chegada, voltando a `null` nos pacotes subsequentes |
 
 > [!NOTE]
-> **Dimensão do labirinto em `main.cpp`:** a inicialização com `Labirinto4x4` no `main.cpp` (tanto em `detectorObjetivo` quanto em `armazenamentoMapa.iniciarCorrida`) é **provisória** para bancada e testes iniciais. Em labirintos 8x4 ou 12x4 a chegada só é detectada se o tamanho correto for configurado. A seleção definitiva do tamanho será recebida dinamicamente no início da corrida.
+> **Dimensão do labirinto em `main.cpp`:** o firmware começa no 4x4. Na largada fixa, a chegada em 8x4 ou 12x4 só é detectada se o operador [escolher o tamanho](#escolher-o-labirinto) antes da largada.
 >
 > **Sincronização entre tarefas:** `processarChegada`, `consumirEventoChegada` e `resetar` acessam o estado de detecção e odometria sob a seção crítica `travaOdometria`, garantindo thread-safety entre `tarefaNavegacao` (10 ms) e `tarefaTelemetria` (100 ms).
 >
@@ -782,7 +782,7 @@ flowchart LR
 |---|---|---|
 | `ControladorEnvio`, `BufferCircular`, `PoliticaReenvio` | `lib/comunicacao` | Guardam as amostras até o servidor confirmar, reenviam em ordem com espera crescente e classificam as respostas |
 | `ContratoTelemetria` | `lib/comunicacao` | JSON do lote, da criação e do encerramento da corrida, e a leitura das respostas |
-| `ReconexaoWifi` | `lib/comunicacao` | Conecta e reconecta o Wi-Fi com espera crescente (1 s até 30 s), sem travar a tarefa, e passa para a rede reserva quando a principal não conecta (#491) |
+| `ReconexaoWifi` | `lib/comunicacao` | Conecta e reconecta o Wi-Fi com espera crescente (1 s até 5 s), sem travar a tarefa, e passa para a rede reserva quando a principal não conecta (#491) |
 | `CredenciaisSupabase` | `lib/comunicacao` | Confere as credenciais e monta as URLs das funções |
 | `EnvioHttpSupabase` | `lib/drivers_esp32` | `IEnvioTelemetria` real: `HTTPClient` com `WiFiClientSecure`, cabeçalhos `apikey`, `Authorization` e `x-device-token` |
 | `RedeWifiEsp32`, `TravaSecaoCritica` | `lib/drivers_esp32` | O Wi-Fi do ESP32 e a `ITrava` real (seção crítica do FreeRTOS) |
@@ -807,7 +807,7 @@ O **Wi-Fi (principal e reserva) e a URL do Supabase** já vêm no firmware, em `
 
 As redes institucionais não servem: o portal cativo pede login no navegador e o WPA2 corporativo pede usuário, e o ESP32 não faz nenhum dos dois. Por isso a telemetria usa o hotspot de um celular, com um segundo celular de reserva. O resultado dos testes (qual celular é a principal e o sinal medido na pista) fica em `docs/07-testes/integracao.md`.
 
-**Como o robô escolhe a rede.** Começa pela principal. Uma tentativa que não conecta em 10 s passa para a reserva na hora; só depois de as duas falharem seguidas o robô espera 1 s, 2 s, 4 s... até 30 s e recomeça pela principal. Se a conexão cair, ele tenta primeiro a mesma rede e, se ela não voltar em 10 s, a outra. Conectado na reserva, ele fica nela, mesmo que a principal volte. Sem nenhuma rede, a corrida segue: as amostras ficam no buffer (600, 10 minutos) e vão todas, em ordem, quando a rede volta.
+**Como o robô escolhe a rede.** Começa pela principal. Uma tentativa que não conecta em 10 s passa para a reserva na hora; só depois de as duas falharem seguidas o robô espera 1 s, 2 s, 4 s, no máximo 5 s, e recomeça pela principal. Se a conexão cair, ele tenta primeiro a mesma rede e, se ela não voltar em 10 s, a outra. Conectado na reserva, ele fica nela, mesmo que a principal volte. Sem nenhuma rede, a corrida segue: as amostras ficam no buffer (600, 10 minutos) e vão todas, em ordem, quando a rede volta.
 
 **Hotspot.** Precisa estar em 2,4 GHz: no iPhone, ative **Maximizar Compatibilidade** no Acesso Pessoal; no Android, escolha a banda de 2,4 GHz nas opções do ponto de acesso. Deixe o celular desbloqueado e na tomada ou com bateria cheia (alguns desligam o hotspot sem clientes ou com a tela bloqueada), com dados móveis ligados e longe de outros hotspots na mesma sala.
 
@@ -834,6 +834,8 @@ Os comandos são de uma letra, os mesmos na serial e no telnet (no `nc`, depois 
 | Comando | O que faz |
 |---|---|
 | `L` | Libera a largada sem o gesto; vale quando o robô estiver pronto (boot aprovado e giroscópio calibrado), por até 30 s (`LARGADA_PENDENTE_MAXIMA_MS`): depois o pedido expira (`largada_expirada`) |
+| `4`, `8`, `2` | Antes da largada, escolhe o labirinto **4x4**, **8x4** ou **12x4** (veja [Escolher o labirinto](#escolher-o-labirinto)); depois, `L` larga |
+| `A`, `D` | Canto de partida do próximo labirinto escolhido: inferior **esquerdo** (padrão) ou **direito** |
 | `X` | **Parada de emergência:** freia na hora, tira a largada e volta a esperar. Larga de novo pelo painel, com `L` ou o gesto |
 | `Z` | Para o robô recolocado na partida à mão: zera a estimativa, volta ao centro da célula e a aguardar a largada |
 | `B` | Repete o relatório do boot |
@@ -849,6 +851,25 @@ Como funciona sem atrapalhar a navegação:
 **Bateria.** O `BateriaAdc` lê o GPIO34 (ADC1, que funciona com o Wi-Fi ligado) pelo divisor de 100 kΩ / 33 kΩ, média de 16 leituras a cada ciclo da telemetria. A tensão vai em `tensao_bateria` da telemetria serial e do banco (em mV nas amostras; `0` sem medida, que o banco ignora). Abaixo de 6,6 V, o log traz `{"status":"bateria","situacao":"fraca","mv":...}`, e volta a `ok` só acima de 6,8 V (histerese de 200 mV, para a queda dos motores não fazer o aviso piscar). Com o robô só na USB (chave geral desligada), a leitura é 0 (`sem_medida`). O robô **não** trava os motores por bateria fraca: o aviso é para recarregar.
 
 **Sem botão de largada.** A chave geral liga a energia direto da bateria, e o robô não tem o BTN_START (o GPIO23 ficou livre). Veja também a [largada em qualquer célula](#largada-em-qualquer-célula): o robô pode ser posto em qualquer célula, e o painel mostra o labirinto que ele descobriu. Depois de ligado, ele faz o boot, calibra e espera a largada, que vem do **painel**, do telnet (`L`) ou do gesto da mão.
+
+#### Escolher o labirinto
+
+Antes da largada, o operador pode escolher o tamanho do labirinto. O robô passa então à **largada fixa**: ponha-o na célula de partida (0, 0), canto inferior esquerdo, **virado para o Norte**. O objetivo vira o canto oposto, e o banco recebe o tamanho (`labirinto_informado`).
+
+| Por onde | Como |
+|---|---|
+| Telnet ou serial | `4`, `8` ou `2` (4x4, 8x4 ou 12x4) e depois `L` |
+| Terminal, pelo Supabase | `./scripts/robo.py iniciar 4x4` (ou `8x4`, `12x4`) |
+| Painel | Campo "Labirinto da largada" e **INICIAR** |
+
+- Sem escolha, nada muda: o robô usa o modo em que foi gravado.
+- **Partida no canto direito** (o labirinto se estende para a esquerda): mande `D` **antes** de escolher o tamanho. O robô parte da última coluna e o objetivo é o canto superior esquerdo. `A` volta ao canto esquerdo. Vale até reiniciar a placa, também para o painel e o `robo.py`.
+- A escolha vale até reiniciar a placa; um novo `4`, `8` ou `2` troca o tamanho.
+- Depois que a corrida começa, a troca é recusada (`labirinto_recusado`), e o `iniciar` com labirinto não larga. Mande `Z` (ZERAR) antes; com a corrida encerrada, só reiniciando a placa.
+- A calibração dos ToF continua sendo a do boot, do modo em que o firmware foi gravado.
+- **Chegada:** na célula objetivo, o robô anda devagar até a leitura frontal chegar a 50 mm (encostado) e só então encerra a corrida (`chegada`). Sem parede a até 250 mm, ele para no centro da célula (`EncostoFinal`).
+- **Nova tentativa:** com a corrida encerrada, `Z` (ZERAR) reinicia a placa em 3 s. Espere `aguardando_largada`; o lado `D` precisa ser mandado de novo.
+- Para publicar: `supabase db push`, `supabase functions deploy robo` e gravar o firmware novo.
 
 #### Painel: largar, parar e ver os logs (Supabase)
 
@@ -871,6 +892,7 @@ O mesmo canal do painel, sem abrir o navegador, para testes e scripts. Só usa a
 ```bash
 export SUPABASE_URL=https://xxxx.supabase.co SUPABASE_ANON_KEY=... PAINEL_TOKEN=...   # ou --env ../backend/.env
 ./scripts/robo.py iniciar --esperar   # larga o robô e diz em quantos segundos ele buscou o comando
+./scripts/robo.py iniciar 8x4         # escolhe o labirinto (4x4, 8x4 ou 12x4) e larga
 ./scripts/robo.py parar               # freia e volta a esperar a largada
 ./scripts/robo.py zerar               # robô recolocado na partida
 ./scripts/robo.py logs --seguir       # acompanha os logs ao vivo (Ctrl+C sai); `logs -n 50` mostra os últimos 50
@@ -890,6 +912,9 @@ Estas partes foram testadas no computador (fila, filtro do telnet, bateria, cont
 | `bateria` (com a `situacao` e os `mv`) | A bateria ficou `fraca` (abaixo de 6,6 V), voltou a `ok` ou ficou `sem_medida` (chave geral desligada) |
 | `largada_pedida`, `largada_liberada`, `largada_expirada`, `parada_remota`, `estado` | Os comandos `L`, `X` e `E`, a largada liberada (pelo gesto, pelo painel ou pelo `L`) e o pedido de largada que expirou (o robô não ficou pronto em 30 s) |
 | `comando_do_painel` (com o `comando`) | A tarefa de rede buscou um comando do painel e o executou |
+| `labirinto_escolhido` (com o `labirinto` e a `partida`), `labirinto_recusado` (com o `motivo`), `lado_da_partida` | A [escolha do labirinto](#escolher-o-labirinto) e do canto de partida |
+| `labirinto_informado`, `labirinto_descoberto` (com o `labirinto`) | O banco recebeu o tamanho escolhido ou o descoberto pelo robô |
+| `chegada` (com o `frente_mm`) | O robô chegou à célula objetivo e terminou o encosto na parede da frente |
 | `wifi_caiu` (com a `rede`) | A conexão caiu; o robô tenta de novo a mesma rede e depois a outra |
 | `corrida_criada` (com o `corrida_id`) | O servidor criou a corrida; a coleta começa |
 | `falha_criar_corrida` (com o `codigo`) | Não criou; tenta de novo em 1 s, 2 s, 4 s... até 30 s |
@@ -907,7 +932,7 @@ Estas partes foram testadas no computador (fila, filtro do telnet, bateria, cont
 | Tempo limite do encerramento | `ConfiguracaoReenvio.h` | 10 s (depois disso o robô pode seguir; o envio continua tentando) |
 | Tempo limite de uma chamada HTTPS | `ConfiguracaoRede.h` | 5 s |
 | Ciclo da tarefa de rede | `ConfiguracaoRede.h` | 100 ms (um lote por ciclo, no máximo) |
-| Tempo para o Wi-Fi conectar e esperas entre tentativas | `ConfiguracaoRede.h` | 10 s por rede; com a reserva, a espera (1 s dobrando até 30 s) só entra depois de as duas falharem |
+| Tempo para o Wi-Fi conectar e esperas entre tentativas | `ConfiguracaoRede.h` | 10 s por rede; com a reserva, a espera (1 s dobrando até 5 s) só entra depois de as duas falharem |
 | Espaço do JSON do lote | `ConfiguracaoRede.h` | 280 bytes por amostra, cerca de 28 KB reservados no cliente HTTP |
 
 O envio ocupa cerca de 45 KB de RAM fixa (buffer, cópia do lote e JSON), de cerca de 320 KB de RAM de dados do ESP32.

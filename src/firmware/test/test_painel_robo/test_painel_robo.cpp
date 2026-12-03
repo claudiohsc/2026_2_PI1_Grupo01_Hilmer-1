@@ -28,6 +28,30 @@ void test_comando_iniciar_parar_e_zerar() {
   TEST_ASSERT_EQUAL(ComandoRobo::Zerar, c);
 }
 
+void test_iniciar_com_o_labirinto_escolhido() {
+  ComandoRobo c = ComandoRobo::Nenhum;
+  DimensaoMapa d = DimensaoMapa::Exploracao;
+  TEST_ASSERT_TRUE(lerComandoRobo("{\"comando\":\"iniciar\",\"labirinto\":\"4x4\"}", c, &d));
+  TEST_ASSERT_EQUAL(DimensaoMapa::Labirinto4x4, d);
+  TEST_ASSERT_TRUE(lerComandoRobo("{\"comando\":\"iniciar\",\"labirinto\":\"8x4\"}", c, &d));
+  TEST_ASSERT_EQUAL(DimensaoMapa::Labirinto8x4, d);
+  TEST_ASSERT_TRUE(lerComandoRobo("{\"comando\":\"iniciar\",\"labirinto\":\"12x4\"}", c, &d));
+  TEST_ASSERT_EQUAL(DimensaoMapa::Labirinto12x4, d);
+  TEST_ASSERT_EQUAL(ComandoRobo::Iniciar, c);
+  // Sem o campo, nenhum labirinto é pedido.
+  TEST_ASSERT_TRUE(lerComandoRobo("{\"comando\":\"iniciar\"}", c, &d));
+  TEST_ASSERT_EQUAL(DimensaoMapa::Exploracao, d);
+}
+
+void test_labirinto_desconhecido_recusa_o_comando_inteiro() {
+  ComandoRobo c = ComandoRobo::Nenhum;
+  DimensaoMapa d = DimensaoMapa::Exploracao;
+  TEST_ASSERT_FALSE(lerComandoRobo("{\"comando\":\"iniciar\",\"labirinto\":\"5x5\"}", c, &d));
+  TEST_ASSERT_FALSE(lerComandoRobo("{\"comando\":\"iniciar\",\"labirinto\":4}", c, &d));
+  TEST_ASSERT_EQUAL(ComandoRobo::Nenhum, c);
+  TEST_ASSERT_EQUAL(DimensaoMapa::Exploracao, d);
+}
+
 void test_sem_comando_pendente_a_resposta_traz_nulos() {
   ComandoRobo c = ComandoRobo::Iniciar;
   TEST_ASSERT_TRUE(lerComandoRobo("{\"id\":null,\"comando\":null}", c));
@@ -176,6 +200,8 @@ void test_so_os_eventos_vao_para_o_painel() {
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_comando_iniciar_parar_e_zerar);
+  RUN_TEST(test_iniciar_com_o_labirinto_escolhido);
+  RUN_TEST(test_labirinto_desconhecido_recusa_o_comando_inteiro);
   RUN_TEST(test_sem_comando_pendente_a_resposta_traz_nulos);
   RUN_TEST(test_resposta_ilegivel_ou_comando_desconhecido_e_recusado);
   RUN_TEST(test_lote_de_logs_e_um_json_com_as_aspas_escapadas);

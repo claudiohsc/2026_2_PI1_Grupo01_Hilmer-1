@@ -28,7 +28,7 @@ constexpr uint32_t TEMPO_LIMITE_CONEXAO_WIFI_MS = 10000;
 constexpr uint32_t ESPERA_MINIMA_WIFI_MS = 1000;
 
 /// Teto da espera entre tentativas de conectar o Wi-Fi, em ms.
-constexpr uint32_t ESPERA_MAXIMA_WIFI_MS = 30000;
+constexpr uint32_t ESPERA_MAXIMA_WIFI_MS = 5000;
 
 /// Intervalo entre duas buscas de comando do painel (`POST /robo/comandos/proximo`), em ms: é o atraso
 /// típico entre o clique no painel e o robô agir (mais a chamada HTTPS, de 0,1 a 1 s). Cada busca é

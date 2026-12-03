@@ -60,7 +60,7 @@ void CicloNavegacao::reiniciar(const Pose& inicialDada, IMotores& motores) {
     inicial.celula = LocalizadorLargada::LARGADA_NA_EXPLORACAO;
   }
   poseInicialOdometria_ = inicial;
-  navegacao_.definirObjetivo(DetectorObjetivo::calcularObjetivo(mapa_.obterLinhas(), mapa_.obterColunas()));
+  navegacao_.definirObjetivo(objetivoDoLabirinto());
   navegacao_.definirPose(inicial);
   direcao_ = inicial.direcao;
   direcaoPasso_ = inicial.direcao;
@@ -75,6 +75,7 @@ void CicloNavegacao::reiniciar(const Pose& inicialDada, IMotores& motores) {
   recuperacoes_ = 0;
   paredesPorColisao_ = 0;
   colisoesSeguidas_ = 0;
+  reiniciosDoMapa_ = 0;  // cada largada tem de volta as suas tentativas de refazer o mapa
   celulasNaUltimaColisao_ = 0;
   colisoesNaMesmaFrente_ = 0;
   ultimaColisao_ = TipoColisao::Nenhuma;
@@ -84,6 +85,14 @@ void CicloNavegacao::reiniciar(const Pose& inicialDada, IMotores& motores) {
   ultimoDesvio_ = DesvioLateral{};
   quantidadeAmostras_ = 0;
   estado_ = EstadoCiclo::AguardandoLargada;
+}
+
+PosicaoCelula CicloNavegacao::objetivoDoLabirinto() const {
+  PosicaoCelula objetivo = DetectorObjetivo::calcularObjetivo(mapa_.obterLinhas(), mapa_.obterColunas());
+  if (partidaNaDireita_ && !explorando_) {
+    objetivo.coluna = 0;
+  }
+  return objetivo;
 }
 
 int32_t CicloNavegacao::rumoDaDirecao(Direcao d, int32_t anguloAtual) const {
@@ -107,7 +116,7 @@ void CicloNavegacao::parar(EstadoCiclo estado, IMotores& motores) {
 void CicloNavegacao::apagarMapaMantendoAPose() {
   const Pose pose = navegacao_.obterPose();
   mapa_ = Mapa(mapa_.obterDimensao());
-  navegacao_.definirObjetivo(DetectorObjetivo::calcularObjetivo(mapa_.obterLinhas(), mapa_.obterColunas()));
+  navegacao_.definirObjetivo(objetivoDoLabirinto());
   navegacao_.definirPose(pose);
   navegacao_.cancelarPasso();
 }

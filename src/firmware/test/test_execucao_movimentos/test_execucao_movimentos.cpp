@@ -934,6 +934,46 @@ void test_ciclo_quantidade_de_amostras_limitada() {
   TEST_ASSERT_EQUAL_INT(16, ciclos);
 }
 
+void test_ciclo_troca_da_exploracao_para_o_labirinto_escolhido() {
+  Mapa mapa(DimensaoMapa::Labirinto4x4);
+  MotoresSimulados motores;
+  ConfiguracaoExecucao config;
+  config.largadaEmQualquerCelula = true;
+  CicloNavegacao ciclo(mapa, config);
+  ciclo.reiniciar(Pose{{0, 0}, Direcao::Norte}, motores);
+  TEST_ASSERT_FALSE(ciclo.localizado());
+
+  const DimensaoMapa escolhas[] = {DimensaoMapa::Labirinto4x4, DimensaoMapa::Labirinto8x4,
+                                   DimensaoMapa::Labirinto12x4};
+  const uint8_t colunas[] = {4, 8, 12};
+  for (int i = 0; i < 3; i++) {
+    mapa = Mapa(escolhas[i]);
+    ciclo.definirLargadaEmQualquerCelula(false);
+    ciclo.reiniciar(Pose{{0, 0}, Direcao::Norte}, motores);
+    TEST_ASSERT_TRUE(ciclo.localizado());
+    TEST_ASSERT_EQUAL(escolhas[i], mapa.obterDimensao());
+    TEST_ASSERT_EQUAL_UINT8(colunas[i], mapa.obterColunas());
+    TEST_ASSERT_EQUAL_UINT8(0, ciclo.poseInicialOdometria().celula.linha);
+    TEST_ASSERT_EQUAL_UINT8(0, ciclo.poseInicialOdometria().celula.coluna);
+    TEST_ASSERT_EQUAL(EstadoCiclo::AguardandoLargada, ciclo.estado());
+  }
+}
+
+void test_ciclo_partida_na_direita_tem_o_objetivo_a_esquerda_e_vira_para_oeste() {
+  Mapa mapa(DimensaoMapa::Labirinto8x4);
+  MotoresSimulados motores;
+  CicloNavegacao ciclo(mapa);
+  ciclo.definirPartidaNaDireita(true);
+  const Pose partida{{0, 7}, Direcao::Norte};
+  ciclo.reiniciar(partida, motores);
+  TEST_ASSERT_EQUAL_UINT8(3, ciclo.navegacao().obterObjetivo().linha);
+  TEST_ASSERT_EQUAL_UINT8(0, ciclo.navegacao().obterObjetivo().coluna);
+
+  ciclo.definirPartidaNaDireita(false);
+  ciclo.reiniciar(Pose{{0, 0}, Direcao::Norte}, motores);
+  TEST_ASSERT_EQUAL_UINT8(7, ciclo.navegacao().obterObjetivo().coluna);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_giro_ate_cada_direcao);
@@ -986,5 +1026,7 @@ int main(int, char**) {
   RUN_TEST(test_ciclo_sem_permissao_no_meio_freia_e_retoma_percebendo);
   RUN_TEST(test_ciclo_rumo_de_referencia_e_o_da_largada);
   RUN_TEST(test_ciclo_quantidade_de_amostras_limitada);
+  RUN_TEST(test_ciclo_troca_da_exploracao_para_o_labirinto_escolhido);
+  RUN_TEST(test_ciclo_partida_na_direita_tem_o_objetivo_a_esquerda_e_vira_para_oeste);
   return UNITY_END();
 }

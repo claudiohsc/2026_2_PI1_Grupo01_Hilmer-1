@@ -59,6 +59,7 @@
 #include "ParDeEncoders.h"
 #include "EnvioHttpSupabase.h"
 #include "FaseCorrida.h"
+#include "EncostoFinal.h"
 #include "GatilhoLargada.h"
 #include "ImuMpu6050.h"
 #include "LocalizadorLargada.h"
@@ -190,6 +191,14 @@ static volatile bool poseNoLabirintoValida = true;
 /// Sem a largada em qualquer célula, o tamanho é o 4x4 da criação da corrida e já conta como informado.
 static volatile uint8_t dimensaoDescoberta = static_cast<uint8_t>(micromouse::DimensaoMapa::Labirinto4x4);
 static volatile bool labirintoInformado = !micromouse::LARGADA_EM_QUALQUER_CELULA;
+
+/// Modo da largada em uso. Começa como o firmware foi gravado e passa a `false` (largada fixa em (0, 0),
+/// virado para o Norte) quando o operador escolhe o labirinto; só um reinício da placa volta ao padrão.
+static volatile bool largadaEmQualquerCelula = micromouse::LARGADA_EM_QUALQUER_CELULA;
+
+/// Canto de partida do labirinto escolhido (`A` = esquerdo, o padrão; `D` = direito). O console escreve,
+/// a navegação lê ao aplicar o labirinto.
+static volatile bool partidaNaDireita = false;
 
 /// Bateria (GPIO34): a telemetria a mede a cada ciclo e a guarda aqui, para o comando `E` e a coleta.
 /// Valor de 32 bits, então a leitura sem trava só pode pegar a medida anterior.
@@ -480,6 +489,8 @@ static uint32_t colisoesPendentes = 0;
 static bool pedidoReinicioNavegacao = false;
 static bool pedidoLargada = false;
 static bool pedidoParada = false;  ///< `X`: para na hora e volta a esperar a largada.
+/// Labirinto que o operador escolheu (`4`, `8`, `2` ou o painel); `Exploracao` = nenhum pedido.
+static micromouse::DimensaoMapa pedidoLabirinto = micromouse::DimensaoMapa::Exploracao;
 
 /// Cópias para o comando `E` (estado), escritas pela navegação e lidas pelo console. Valores simples,
 /// então a leitura sem trava só pode pegar o ciclo anterior.
@@ -714,13 +725,15 @@ static void registrarContadoresEnvio() {
 }
 
 static void executarComando(char c);  // definida adiante, com os outros comandos
+static void pedirLargada(micromouse::DimensaoMapa labirinto);  // definida com os outros comandos
 static void imprimirMapaDoRobo();  // comando `M`, definida adiante
 
 /// Busca o comando que o painel mandou e o executa como se tivesse vindo do telnet. Só a tarefa de rede.
 /// Falha de rede ou resposta ilegível não gera log (o log seria enviado ao painel e falharia de novo).
 static void consultarComandoDoPainel() {
   micromouse::ComandoRobo comando = micromouse::ComandoRobo::Nenhum;
-  const micromouse::ResultadoEnvio r = clienteSupabase.buscarComando(comando);
+  micromouse::DimensaoMapa labirinto = micromouse::DimensaoMapa::Exploracao;
+  const micromouse::ResultadoEnvio r = clienteSupabase.buscarComando(comando, &labirinto);
   if (r.codigoHttp < 200 || r.codigoHttp >= 300 || comando == micromouse::ComandoRobo::Nenhum) {
     return;
   }
@@ -728,6 +741,10 @@ static void consultarComandoDoPainel() {
                      : comando == micromouse::ComandoRobo::Parar ? "parar"
                                                                   : "zerar";
   console.printf("{\"status\":\"comando_do_painel\",\"comando\":\"%s\"}\n", nome);
+  if (comando == micromouse::ComandoRobo::Iniciar && labirinto != micromouse::DimensaoMapa::Exploracao) {
+    pedirLargada(labirinto);  // o labirinto e a largada num pedido só, para um não valer sem o outro
+    return;
+  }
   executarComando(comando == micromouse::ComandoRobo::Iniciar ? 'L' : (comando == micromouse::ComandoRobo::Parar ? 'X' : 'Z'));
 }
 
@@ -864,11 +881,14 @@ static void tarefaRede(void*) {
         // (a posição cairia fora da malha 4x4 com que a corrida nasceu). Tenta de 2 em 2 s.
         if (!labirintoInformado && poseNoLabirintoValida && chegouAoInstante(agora, proximaInformacaoMs)) {
           proximaInformacaoMs = agora + 2000;
-          const char* nome = micromouse::nomeDoLabirinto(static_cast<micromouse::DimensaoMapa>(dimensaoDescoberta));
+          const uint8_t enviada = dimensaoDescoberta;
+          const char* nome = micromouse::nomeDoLabirinto(static_cast<micromouse::DimensaoMapa>(enviada));
           const micromouse::ResultadoEnvio r = clienteSupabase.definirLabirintoCorrida(corridaIdAtual, nome);
           if (r.codigoHttp >= 200 && r.codigoHttp < 300) {
-            labirintoInformado = true;
-            console.printf("{\"status\":\"labirinto_descoberto\",\"labirinto\":\"%s\"}\n", nome);
+            // Se o operador trocou o labirinto durante a chamada, o novo ainda precisa ser informado.
+            labirintoInformado = dimensaoDescoberta == enviada;
+            console.printf("{\"status\":\"%s\",\"labirinto\":\"%s\"}\n",
+                          largadaEmQualquerCelula ? "labirinto_descoberto" : "labirinto_informado", nome);
           } else if (r.codigoHttp >= 400 && r.codigoHttp < 500) {
             // O banco recusou de vez (corrida encerrada ou com posições fora da malha): repetir não adianta.
             labirintoInformado = true;
@@ -924,6 +944,49 @@ static micromouse::MedidasProtecao medidasDaProtecao(const LeituraTofTelemetria&
 ///
 /// Prioridade 2 (maior que a da telemetria), para que o envio de dados nunca
 /// atrase o controle do robô.
+/// Troca o labirinto antes da largada: o mapa passa a ter o tamanho escolhido, o objetivo vai para o canto
+/// oposto e o robô é considerado na célula de partida, virado para o Norte: (0, 0) ou, com a partida na
+/// direita, (0, colunas - 1). Só a tarefa de navegação chama.
+static void aplicarLabirinto(micromouse::DimensaoMapa labirinto) {
+  largadaEmQualquerCelula = false;
+  armazenamentoMapa.iniciarCorrida(labirinto);
+  const bool direita = partidaNaDireita;
+  const micromouse::Mapa& mapa = armazenamentoMapa.mapa();
+  const uint8_t ultimaColuna = static_cast<uint8_t>(mapa.obterColunas() - 1);
+  const micromouse::Pose partida = {{0, direita ? ultimaColuna : static_cast<uint8_t>(0)}, micromouse::Direcao::Norte};
+  const micromouse::PosicaoCelula objetivo = {static_cast<uint8_t>(mapa.obterLinhas() - 1),
+                                              direita ? static_cast<uint8_t>(0) : ultimaColuna};
+  gatilhoLargada.reiniciar();
+  detectorColisao.reiniciar();
+  detectorPatinagem.reiniciar();
+  cicloNavegacao.definirLargadaEmQualquerCelula(false);
+  cicloNavegacao.definirPartidaNaDireita(direita);
+  cicloNavegacao.reiniciar(partida, motoresTracao);
+  portENTER_CRITICAL(&travaOdometria);
+  if (micromouse::ENCODERS_INSTALADOS) {
+    medidorDeslocamento.zerar();
+    odometria.reiniciar(partida, 0, 0);
+  } else {
+    deslocamento.reiniciar(odometria, partida);
+  }
+  correcaoParedes.reiniciar();
+  detectorObjetivo.resetar();
+  detectorObjetivo.definirObjetivo(objetivo);
+  poseNoLabirinto = partida;
+  poseNoLabirintoValida = true;
+  dimensaoDescoberta = static_cast<uint8_t>(labirinto);
+  labirintoInformado = false;  // a tarefa de rede avisa o banco
+  portEXIT_CRITICAL(&travaOdometria);
+  console.printf("{\"status\":\"labirinto_escolhido\",\"labirinto\":\"%s\",\"partida\":\"%s\"}\n",
+                micromouse::nomeDoLabirinto(labirinto), direita ? "direita" : "esquerda");
+}
+
+/// Potência de cada roda no encosto final, depois de chegar à célula objetivo.
+static constexpr int16_t POTENCIA_ENCOSTO = 220;
+/// Tempo entre o `Z` com a corrida encerrada e o reinício da placa, para o log chegar ao painel.
+static constexpr uint32_t ESPERA_REINICIO_MS = 3000;
+static volatile uint32_t reinicioPedidoEmMs = 0;  ///< 0 = nenhum reinício pedido.
+
 static void tarefaNavegacao(void*) {
   constexpr uint32_t PERIODO_NAVEGACAO_MS = 10;
   // Instante da amostra mais antiga da última leitura usada: se não mudou, a leitura é a mesma.
@@ -931,6 +994,7 @@ static void tarefaNavegacao(void*) {
   // Comando `L` recebido antes de o robô estar pronto: vale quando ele ficar pronto.
   bool largadaPendente = false;
   uint32_t largadaPendenteMs = 0;  // há quanto tempo o `L` espera o robô ficar pronto
+  micromouse::EncostoFinal encostoFinal;
   for (;;) {
     // Sensores de distância: a leitura não espera medida nova, só junta as últimas amostras. Fica
     // antes da detecção do objetivo para a telemetria continuar recebendo o ToF depois da chegada.
@@ -976,11 +1040,13 @@ static void tarefaNavegacao(void*) {
     // tarefaTelemetria. O intervalo curto (10 ms) mantém cada atualização com giro ou avanço, não os dois.
     portENTER_CRITICAL(&travaOdometria);
     const bool reiniciarNavegacao = pedidoReinicioNavegacao;
-    const bool largarAgora = pedidoLargada;
+    bool largarAgora = pedidoLargada;
     const bool pararAgora = pedidoParada;
     pedidoReinicioNavegacao = false;
     pedidoLargada = false;
     pedidoParada = false;
+    const micromouse::DimensaoMapa labirintoPedido = pedidoLabirinto;
+    pedidoLabirinto = micromouse::DimensaoMapa::Exploracao;
     // Fora dos giros, a direção da odometria é a confirmada pelo giroscópio no fim de cada giro, e não
     // a da diferença entre as rodas (#184). A cada ciclo, para a diferença também não se acumular nos
     // giros pequenos do realinhamento (#188).
@@ -1011,22 +1077,15 @@ static void tarefaNavegacao(void*) {
     const bool localizado = cicloNavegacao.localizado() && cicloNavegacao.poseDentroDoLabirinto(poseOdometria);
     poseNoLabirinto = pose;
     poseNoLabirintoValida = localizado;
-    if (micromouse::LARGADA_EM_QUALQUER_CELULA && localizado) {
+    if (largadaEmQualquerCelula && localizado) {
       // O tamanho do labirinto só é conhecido depois de o robô se localizar.
       const micromouse::Mapa& mapaReal = armazenamentoMapa.mapa();
       detectorObjetivo.definirObjetivo(mapaReal.obterLinhas(), mapaReal.obterColunas());
       dimensaoDescoberta = static_cast<uint8_t>(mapaReal.obterDimensao());
     }
-    // No modo estimado, uma pose sem correção recente não serve para declarar a chegada (#380).
-    const bool poseValida = odometria.posicaoValida() && localizado &&
-                            (micromouse::ENCODERS_INSTALADOS || deslocamento.poseConfiavel());
-    if (poseValida) {
-      // Chegada detectada pela posição na malha: para os motores imediatamente e congela o mapa
-      // final (HU-07 / #189). Freia por `motoresTracao`, para o estimador saber que o robô parou.
-      alcancou = detectorObjetivo.processarChegada(pose, motoresTracao, &armazenamentoMapa);
-    } else {
-      alcancou = detectorObjetivo.objetivoAlcancado();
-    }
+    // A chegada não sai pela célula da odometria, que muda na fronteira (o robô parava no meio da última
+    // célula): ela é declarada depois de o ciclo terminar o avanço e o encosto final (mais abaixo).
+    alcancou = detectorObjetivo.objetivoAlcancado();
     const int64_t posicaoAvancoUm = micromouse::posicaoAoLongoDoAvancoUm(odometria);
     const bool posicaoNaMalha = odometria.posicaoValida();
     portEXIT_CRITICAL(&travaOdometria);
@@ -1036,6 +1095,24 @@ static void tarefaNavegacao(void*) {
     }
     if (avisoEncoderDireito) {
       console.println("{\"status\":\"aviso\",\"motivo\":\"encoder_direito_sem_sinal\",\"usando\":\"encoder_esquerdo\"}");
+    }
+
+    // Labirinto escolhido pelo operador: só antes da largada. Uma parada no mesmo ciclo cancela o pedido.
+    if (labirintoPedido != micromouse::DimensaoMapa::Exploracao && !pararAgora) {
+      portENTER_CRITICAL(&travaCorrida);
+      const bool encerrada = faseCorrida.encerrada();
+      const bool corridaComecou = faseCorrida.fase() == micromouse::FaseCorrida::Fase::EmCorrida || encerrada;
+      portEXIT_CRITICAL(&travaCorrida);
+      if (!corridaComecou && !largadaLiberada()) {
+        aplicarLabirinto(labirintoPedido);
+        largadaPendente = largarAgora;  // vale a partir do próximo ciclo, já no labirinto novo
+        largadaPendenteMs = 0;
+        vTaskDelay(pdMS_TO_TICKS(PERIODO_NAVEGACAO_MS));
+        continue;
+      }
+      largarAgora = false;  // recusado: não larga com o labirinto antigo
+      console.println(encerrada ? "{\"status\":\"labirinto_recusado\",\"motivo\":\"corrida_encerrada_reinicie_a_placa\"}"
+                                : "{\"status\":\"labirinto_recusado\",\"motivo\":\"corrida_ja_comecou_mande_zerar\"}");
     }
 
     if (reiniciarNavegacao) {
@@ -1184,6 +1261,24 @@ static void tarefaNavegacao(void*) {
       motoresProtegidos.liberar();
       detectorPatinagem.reiniciar();
     }
+    // Na célula objetivo: anda até encostar na parede da frente e só então declara a chegada (HU-07 /
+    // #189): para os motores e congela o mapa final. Sem permissão (`X` ou falha do I²C), não anda.
+    if (depois != micromouse::EstadoCiclo::ObjetivoAlcancado) {
+      encostoFinal.reiniciar();
+    } else if (!detectorObjetivo.objetivoAlcancado()) {
+      const uint16_t* frente = tofNovo != nullptr ? &tofNovo->frenteMm : nullptr;
+      if (entrada.liberado && encostoFinal.atualizar(frente, PERIODO_NAVEGACAO_MS)) {
+        motoresTracao.definirPotencia({POTENCIA_ENCOSTO, POTENCIA_ENCOSTO});
+      } else if (!entrada.liberado || encostoFinal.concluido()) {
+        motoresTracao.parar();
+        portENTER_CRITICAL(&travaOdometria);
+        detectorObjetivo.processarChegada({detectorObjetivo.celulaObjetivo(), cicloNavegacao.direcao()},
+                                          motoresTracao, &armazenamentoMapa);
+        portEXIT_CRITICAL(&travaOdometria);
+        console.printf("{\"status\":\"chegada\",\"frente_mm\":%u}\n",
+                      static_cast<unsigned>(leituraTof.distancias.frenteMm));
+      }
+    }
     if (depois != antes) {
       console.printf("{\"status\":\"navegacao\",\"estado\":\"%s\",\"falha\":\"%s\",\"celulas\":%lu}\n",
                     micromouse::nomeDoEstadoCiclo(depois),
@@ -1240,6 +1335,9 @@ static void imprimirEstado() {
 /// - `L`: libera a largada sem o gesto (vale quando o robô estiver pronto, por até
 ///   `LARGADA_PENDENTE_MAXIMA_MS`);
 /// - `X`: para na hora e volta a esperar a largada (parada de emergência);
+/// - `4`, `8`, `2`: antes da largada, escolhe o labirinto 4x4, 8x4 ou 12x4, com o robô na célula (0, 0)
+///   virado para o Norte (o painel manda o labirinto junto com o `iniciar`);
+/// - `A`, `D`: canto de partida do próximo labirinto escolhido, esquerdo (padrão) ou direito;
 /// - `Z`: zera os encoders (ou a estimativa), volta ao centro da célula e a aguardar a largada, para o
 ///   robô recolocado na partida à mão;
 /// - `B`: repete o relatório do boot (a linha se perde se o monitor abrir depois);
@@ -1255,7 +1353,7 @@ static void executarComando(char c) {
     // recomeça a se localizar e o tamanho do labirinto precisa ser informado de novo.
     portENTER_CRITICAL(&travaOdometria);
     const micromouse::Pose recolocado =
-        micromouse::LARGADA_EM_QUALQUER_CELULA
+        largadaEmQualquerCelula
             ? micromouse::Pose{micromouse::LocalizadorLargada::LARGADA_NA_EXPLORACAO, micromouse::Direcao::Norte}
             : odometria.pose();
     if (micromouse::ENCODERS_INSTALADOS) {
@@ -1264,7 +1362,9 @@ static void executarComando(char c) {
     } else {
       deslocamento.reiniciar(odometria, recolocado);
     }
-    labirintoInformado = !micromouse::LARGADA_EM_QUALQUER_CELULA;
+    if (largadaEmQualquerCelula) {
+      labirintoInformado = false;  // com o labirinto escolhido, o tamanho já informado continua valendo
+    }
     detectorObjetivo.resetar();
     pedidoReinicioNavegacao = true;
     portEXIT_CRITICAL(&travaOdometria);
@@ -1274,16 +1374,25 @@ static void executarComando(char c) {
     portEXIT_CRITICAL(&travaCorrida);
     console.println("{\"status\":\"encoders_zerados\"}");
     if (corridaEncerrada) {
-      // A corrida já foi encerrada no servidor: o `Z` zera a odometria, mas não começa outra tentativa.
-      console.println("{\"status\":\"aviso\",\"motivo\":\"corrida_encerrada_reinicie_a_placa_para_nova_tentativa\"}");
+      // A corrida já foi encerrada no servidor: só um reinício da placa começa outra.
+      console.println("{\"status\":\"aviso\",\"motivo\":\"corrida_encerrada_reiniciando_para_nova_tentativa\"}");
+      reinicioPedidoEmMs = millis() | 1;
     }
   } else if (c == 'B' || c == 'b') {
     imprimirRelatorioBoot();
   } else if (c == 'L' || c == 'l') {
+    pedirLargada(micromouse::DimensaoMapa::Exploracao);
+  } else if (c == '4' || c == '8' || c == '2') {
+    const micromouse::DimensaoMapa labirinto = c == '4'   ? micromouse::DimensaoMapa::Labirinto4x4
+                                               : c == '8' ? micromouse::DimensaoMapa::Labirinto8x4
+                                                          : micromouse::DimensaoMapa::Labirinto12x4;
     portENTER_CRITICAL(&travaOdometria);
-    pedidoLargada = true;
+    pedidoLabirinto = labirinto;
     portEXIT_CRITICAL(&travaOdometria);
-    console.println("{\"status\":\"largada_pedida\"}");
+  } else if (c == 'A' || c == 'a' || c == 'D' || c == 'd') {
+    partidaNaDireita = c == 'D' || c == 'd';
+    console.printf("{\"status\":\"lado_da_partida\",\"partida\":\"%s\",\"vale\":\"no_proximo_labirinto_escolhido\"}\n",
+                  partidaNaDireita ? "direita" : "esquerda");
   } else if (c == 'X' || c == 'x') {
     portENTER_CRITICAL(&travaOdometria);
     pedidoParada = true;
@@ -1338,6 +1447,17 @@ static void imprimirMapaDoRobo() {
   }
 }
 
+/// Pede a largada e, com `labirinto` diferente de `Exploracao`, a troca do labirinto antes dela.
+static void pedirLargada(micromouse::DimensaoMapa labirinto) {
+  portENTER_CRITICAL(&travaOdometria);
+  if (labirinto != micromouse::DimensaoMapa::Exploracao) {
+    pedidoLabirinto = labirinto;
+  }
+  pedidoLargada = true;
+  portEXIT_CRITICAL(&travaOdometria);
+  console.println("{\"status\":\"largada_pedida\"}");
+}
+
 /// Lê os comandos que chegaram pela serial e pelo telnet e os executa.
 static void tratarComandos() {
   for (int lido = console.ler(); lido >= 0; lido = console.ler()) {
@@ -1355,6 +1475,10 @@ static void tarefaConsole(void*) {
   for (;;) {
     console.ciclo();
     tratarComandos();
+    if (reinicioPedidoEmMs != 0 && millis() - reinicioPedidoEmMs >= ESPERA_REINICIO_MS) {
+      motoresComTrava.travar();
+      ESP.restart();
+    }
     vTaskDelay(pdMS_TO_TICKS(PERIODO_CICLO_CONSOLE_MS));
   }
 }
@@ -1462,8 +1586,7 @@ void setup() {
   bateria.iniciar();
   console.println("micromouse: iniciando");
 
-  // Configuração provisória para bancada (#189): fixa Labirinto4x4.
-  // Em 8x4 e 12x4 a corrida deve receber a dimensão por comando antes de iniciar.
+  // Começa no 4x4; o operador escolhe 4x4, 8x4 ou 12x4 antes da largada (`aplicarLabirinto`).
   armazenamentoMapa.iniciarCorrida(micromouse::DimensaoMapa::Labirinto4x4);
   // A navegação refaz o objetivo pelo tamanho do mapa e aguarda a largada na partida.
   cicloNavegacao.reiniciar(micromouse::Pose{{0, 0}, micromouse::Direcao::Norte}, motoresTracao);

@@ -7,6 +7,7 @@ pela tabela `logs_robo`. Serve para testar sem abrir o painel, em scripts e no C
 
 Uso (a partir de `src/firmware`; só usa a biblioteca padrão do Python):
     ./scripts/robo.py iniciar                 # larga o robô (como o INICIAR do painel)
+    ./scripts/robo.py iniciar 8x4             # escolhe o labirinto (4x4, 8x4 ou 12x4) e larga
     ./scripts/robo.py parar                   # freia e volta a esperar a largada
     ./scripts/robo.py zerar                   # robô recolocado na partida: zera e aguarda a largada
     ./scripts/robo.py iniciar --esperar       # espera o robô buscar o comando e diz quanto demorou
@@ -33,6 +34,7 @@ import urllib.request
 from datetime import datetime
 
 COMANDOS = ("iniciar", "parar", "zerar")
+LABIRINTOS = ("4x4", "8x4", "12x4")
 VALIDADE_COMANDO_S = 30
 PERIODO_SEGUIR_S = 1.0
 TEMPO_LIMITE_HTTP_S = 15
@@ -115,17 +117,26 @@ def cabecalhos_base(cfg):
     }
 
 
-def enviar_comando(cfg, comando, requisitar=requisitar):
+def enviar_comando(cfg, comando, requisitar=requisitar, labirinto=None):
     """`POST /functions/v1/robo/comandos`. Devolve o `id` do comando."""
     cabecalhos = cabecalhos_base(cfg)
     cabecalhos["x-painel-token"] = cfg["PAINEL_TOKEN"]
-    codigo, corpo = requisitar("POST", f"{cfg['SUPABASE_URL']}/functions/v1/robo/comandos", cabecalhos, {"comando": comando})
+    pedido = {"comando": comando}
+    if labirinto:
+        pedido["labirinto"] = labirinto
+    codigo, corpo = requisitar("POST", f"{cfg['SUPABASE_URL']}/functions/v1/robo/comandos", cabecalhos, pedido)
     if codigo == 401:
         raise ErroDoRobo("senha do painel incorreta (ou PAINEL_TOKEN não definido no Supabase)")
     if codigo == 404:
         raise ErroDoRobo("a função `robo` não está publicada (supabase functions deploy robo)")
     if codigo != 202 or not isinstance(corpo, dict):
         raise ErroDoRobo(f"o Supabase recusou o comando (código {codigo}): {corpo}")
+    if labirinto and corpo.get("labirinto") != labirinto:
+        # Função antiga: ignora o campo e grava um `iniciar` comum.
+        raise ErroDoRobo(
+            "a função `robo` publicada não conhece o labirinto e enviou um `iniciar` sem ele: "
+            "mande `parar` e publique a versão nova (supabase db push; supabase functions deploy robo)"
+        )
     return corpo.get("id")
 
 
@@ -220,6 +231,9 @@ def montar_parser():
     for comando in COMANDOS:
         p = sub.add_parser(comando, help=f"manda `{comando}` ao robô")
         p.add_argument("--esperar", action="store_true", help="espera o robô buscar o comando e diz quanto demorou")
+        if comando == "iniciar":
+            p.add_argument("labirinto", nargs="?", choices=LABIRINTOS,
+                           help="tamanho do labirinto, com o robô na partida virado para o Norte (sem ele, mantém o do robô)")
     logs = sub.add_parser("logs", help="mostra os logs do robô")
     logs.add_argument("-n", type=int, default=20, help="quantos logs (padrão 20)")
     logs.add_argument("--seguir", action="store_true", help="acompanha os logs ao vivo (Ctrl+C para sair)")
@@ -233,8 +247,10 @@ def executar(args, ambiente, saida=sys.stdout, requisitar=requisitar, dormir=tim
     cfg = configuracao(ambiente, args.env, precisa_senha=args.acao in COMANDOS)
 
     if args.acao in COMANDOS:
-        comando_id = enviar_comando(cfg, args.acao, requisitar)
-        print(f"{args.acao} enviado (id {comando_id}). O robô busca em até cerca de 1,5 s.", file=saida)
+        labirinto = getattr(args, "labirinto", None)
+        comando_id = enviar_comando(cfg, args.acao, requisitar, labirinto)
+        nome = f"{args.acao} {labirinto}" if labirinto else args.acao
+        print(f"{nome} enviado (id {comando_id}). O robô busca em até cerca de 1,5 s.", file=saida)
         if not args.esperar:
             return 0
         segundos = esperar_entrega(cfg, comando_id, VALIDADE_COMANDO_S, requisitar, dormir, agora)

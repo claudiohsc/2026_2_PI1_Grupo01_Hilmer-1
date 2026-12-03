@@ -145,7 +145,7 @@ const char* nomeDoLabirinto(DimensaoMapa dimensao) {
   return "";
 }
 
-bool lerComandoRobo(const char* corpo, ComandoRobo& comando) {
+bool lerComandoRobo(const char* corpo, ComandoRobo& comando, DimensaoMapa* labirinto) {
   if (corpo == nullptr) {
     return false;
   }
@@ -156,20 +156,42 @@ bool lerComandoRobo(const char* corpo, ComandoRobo& comando) {
   JsonVariantConst lido = doc["comando"];
   if (lido.isNull()) {
     comando = ComandoRobo::Nenhum;
+    if (labirinto != nullptr) {
+      *labirinto = DimensaoMapa::Exploracao;
+    }
     return true;
   }
   if (!lido.is<const char*>()) {
     return false;
   }
   const char* texto = lido.as<const char*>();
+  ComandoRobo novo;
   if (strcmp(texto, "iniciar") == 0) {
-    comando = ComandoRobo::Iniciar;
+    novo = ComandoRobo::Iniciar;
   } else if (strcmp(texto, "parar") == 0) {
-    comando = ComandoRobo::Parar;
+    novo = ComandoRobo::Parar;
   } else if (strcmp(texto, "zerar") == 0) {
-    comando = ComandoRobo::Zerar;
+    novo = ComandoRobo::Zerar;
   } else {
     return false;
+  }
+  DimensaoMapa escolhido = DimensaoMapa::Exploracao;  // sem o campo: o robô mantém o labirinto que tem
+  JsonVariantConst tipo = doc["labirinto"];
+  if (!tipo.isNull()) {
+    const char* nome = tipo.is<const char*>() ? tipo.as<const char*>() : "";
+    for (const DimensaoMapa d :
+         {DimensaoMapa::Labirinto4x4, DimensaoMapa::Labirinto8x4, DimensaoMapa::Labirinto12x4}) {
+      if (strcmp(nome, nomeDoLabirinto(d)) == 0) {
+        escolhido = d;
+      }
+    }
+    if (escolhido == DimensaoMapa::Exploracao) {
+      return false;
+    }
+  }
+  comando = novo;
+  if (labirinto != nullptr) {
+    *labirinto = escolhido;
   }
   return true;
 }
